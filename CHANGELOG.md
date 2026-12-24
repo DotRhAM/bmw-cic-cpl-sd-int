@@ -25,7 +25,8 @@ This file records changes made by this integration repository. Upstream changes 
 - Title changed to **BMW CIC CPL + SD INT**.
 - Main screen now includes `by DotRhAM`, repository URL and `CarPlay + Sport Data - FREE AND OPEN SOURCE - NON-COMMERCIAL ONLY`.
 - New **About this project** page: Chinese-led bilingual credits, repository URL, non-commercial/free notice, component license summary, disclaimer and backup warning. Glyphs are generated from Noto Sans CJK SC Regular 22 px under SIL OFL 1.1; the original 5x7 font still draws all other screens.
-- Installer logic/controller handling unchanged. Rebuilt with the official toolchain; not yet tested on a car. The 2026-12-24 car test occurred on the core build before this menu rebrand; the runtime files in the public ZIP are unchanged from that build.
+- Installer logic/controller handling unchanged. Rebuilt with the official toolchain. After packaging, the public `2026.12.24` release with this menu was installed on the car on 2026-12-24 and passed, including the Chinese/bilingual About page. The owner reports the previous split-screen display frame/box is gone after this install. The runtime files in the public ZIP are unchanged from the earlier core-build test.
+- Docs/status note (2026-12-24): the installable ZIP remains SHA-256 `a30ad2fae90581f6e1652d92454de12a5a3c7cee95e768b410654e1c46254ff1`; only repository docs and the separate verification/checksum release assets were refreshed after the second real-car test.
 
 ### Docs and licensing
 

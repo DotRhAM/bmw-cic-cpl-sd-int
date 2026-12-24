@@ -10,8 +10,8 @@ A community, non-commercial source integration for BMW CIC HIGH head units. It c
 
 ## Status
 
-- **Real-car run (2026-12-24):** installed on a 2012 F30 320i with CIC HIGH HmiMain `B1203-490-1215A` Build 105. CarPlay split-screen, native right-hand pane and microphone capture work; the microphone also works when no music is playing.
-- The CarPlay and Sport Data runtime files in the release ZIP are the same builds used for that test. The new installer menu (title, byline, repository footer and Chinese About page) was rebuilt and ELF-checked, but has **not yet been tried on the car**.
+- **Core build, real-car run (2026-12-24):** installed on a 2012 F30 320i with CIC HIGH HmiMain `B1203-490-1215A` Build 105. CarPlay split-screen, native right-hand pane and microphone capture work; the microphone also works when no music is playing.
+- **Public release installed, new installer menu validated (2026-12-24):** after the first run, the `2026.12.24` release ZIP with its rebuilt branded installer menu (title, byline, repository/non-commercial footer and Chinese/bilingual About page) was installed on the same car and passed. The owner also reports that the previous split-screen display frame/box is gone after this install (recorded as owner feedback). The CarPlay and Sport Data runtime files in the ZIP are the same builds used in the first run; the ZIP remains byte-identical (SHA-256 `a30ad2fae90581f6e1652d92454de12a5a3c7cee95e768b410654e1c46254ff1`) and only the docs/verification status was updated.
 - Target: F series / **CIC HIGH**. The integration is validated on HmiMain 1215A only; upstream contains profiles for several other builds, which are unverified here.
 - No MFi identity, vehicle logs or FS0 backup is published. The downloadable ZIP contains **no MFI**.
 

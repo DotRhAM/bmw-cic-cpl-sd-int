@@ -1,5 +1,12 @@
-bmw-cic-cpl-sd-int 2026.12.24 — verification summary
-====================================================
+bmw-cic-cpl-sd-int 2026.12.24 — verification summary (updated after release install, 2026-12-24)
+==============================================================================================
+
+Post-release update (2026-12-24):
+  The public release ZIP was installed on the same car; the rebuilt branded installer menu and
+  the Chinese/bilingual About page passed. The owner also reports the previous split-screen
+  display frame/box is gone after this install. The installable ZIP SHA-256 is unchanged
+  (a30ad2fae90581f6e1652d92454de12a5a3c7cee95e768b410654e1c46254ff1); this verification text,
+  README status and release checksum manifest were refreshed afterwards.
 
 Release artifacts:
   a30ad2fae90581f6e1652d92454de12a5a3c7cee95e768b410654e1c46254ff1  bmw-cic-cpl-sd-int-2026.12.24.zip  (2,669,960 bytes, 66 entries)
@@ -22,9 +29,13 @@ Public payload (no-MFI):
       CPL/CPPlugin.xml   bbea376ceacad83f51ffa559b327f2c3fa336fcaf6516f144450cb5f45a7d01d  (6,295 B)
       CPL/auxsrc, CPL/cicaalive, CPL/dspload, CPL/h264blob* and CPL/install.sh also unchanged.
       CPLSET/nosvs.on and CPLSET/popups.on: 0 bytes.
-  - Real-car result (2026-12-24, F30 320i, CIC HIGH HmiMain B1203-490-1215A Build 105):
-      split screen + CarPlay + microphone work; microphone works with no music.
-      The branded installer menu below was built after that test and is not part of that observation.
+  - Real-car results (2026-12-24, F30 320i, CIC HIGH HmiMain B1203-490-1215A Build 105):
+      Core build: split screen + CarPlay + microphone work; microphone works with no music.
+      Public release: after that run, this 2026.12.24 ZIP (including the rebuilt branded
+      installer menu and Chinese/bilingual About page) was installed on the same car and passed.
+      Owner reports the previous split-screen display frame/box is gone after this install
+      (owner feedback; no dedicated runtime code change for that was made in this release).
+      The runtime files in this ZIP are byte-identical to the first tested build.
 
 Rebuilt installer menu (INSTMENU/instmenu):
   - size 101,228 bytes; SHA-256 edbd67086577aca858d3397485c4b2bf9e9ae74979551151b06b153be2a0a8ce
@@ -37,7 +48,8 @@ Rebuilt installer menu (INSTMENU/instmenu):
     Chinese About page text.
   - 107 embedded glyphs; all 9 About-page text lines have every code point in kImCnGlyphs.
   - Official ntosh-gcc-3.3.5: compile and link rc=0 after final source edits.
-  - Not yet run on a QNX/CIC target; layout was checked against 1280x480 geometry only.
+  - Installed on the target CIC on 2026-12-24 as part of this public release and passed (owner report).
+  - Layout was checked against 1280x480 geometry before the car run.
 
 Checksums of other files are in SHA256SUMS.txt in the release directory. License files are in the
 repository LICENSES/ and in the ZIP LICENSES/ directory. Source is at https://github.com/DotRhAM/bmw-cic-cpl-sd-int .
