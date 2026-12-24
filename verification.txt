@@ -1,0 +1,43 @@
+bmw-cic-cpl-sd-int 2026.12.24 — verification summary
+====================================================
+
+Release artifacts:
+  a30ad2fae90581f6e1652d92454de12a5a3c7cee95e768b410654e1c46254ff1  bmw-cic-cpl-sd-int-2026.12.24.zip  (2,669,960 bytes, 66 entries)
+  d196c6f7a0b1d7a4f1b78febb7ab6b1bffe89a96a9ae20a3c750a1aebbae0d71  BMW-CIC-SportData-Uninstall-renumbered.zip  (9,099 bytes)
+
+Public payload (no-MFI):
+  - Zip integrity testzip(): None; every entry byte matches the staged 66-file payload.
+  - No MFI directory, certificate.p7b, identity.pk8, FS0 image or vehicle log in the ZIP.
+  - VERSION bytes: b'2026.12.24\n' (LF only, 11 bytes).
+  - Compared with the real-car-tested no-MFI build 89dff5a975f0ed0fa1921027584ea539b1ff3c3b4cc596b459defeed70e1792d:
+      removed entries: none
+      changed entries: INSTMENU-NOTICE.md, INSTMENU/instmenu, VERSION
+      added entries: BUILDING.md, CHANGELOG.md, INSTMENU-OFL-NotoSansCJK.txt, LICENSE.md,
+                     LICENSES/GPL-3.0.txt, LICENSES/MITNC-NC-1.0-DotRhAM.txt,
+                     LICENSES/MITNC-NC-1.0-SportData.txt, LICENSES/OFL-NotoSansCJK.txt,
+                     LICENSES/PolyForm-Noncommercial-1.0.0.txt, README.md, README.zh-CN.md
+  - Tested runtime files are byte-identical to that validated build (SHA-256):
+      CPL/libcicplay.so  f4fe2433eb15a5c2e379ef3e52bb2cf854ad58d7a73b36140a33e560f62beaae  (2,460,884 B)
+      CPL/CPPlugin.so    23f31d7efb3fd8fd84a1863a3ee53938f794fc1049cfb8a8719701b2036b8270  (27,548 B)
+      CPL/CPPlugin.xml   bbea376ceacad83f51ffa559b327f2c3fa336fcaf6516f144450cb5f45a7d01d  (6,295 B)
+      CPL/auxsrc, CPL/cicaalive, CPL/dspload, CPL/h264blob* and CPL/install.sh also unchanged.
+      CPLSET/nosvs.on and CPLSET/popups.on: 0 bytes.
+  - Real-car result (2026-12-24, F30 320i, CIC HIGH HmiMain B1203-490-1215A Build 105):
+      split screen + CarPlay + microphone work; microphone works with no music.
+      The branded installer menu below was built after that test and is not part of that observation.
+
+Rebuilt installer menu (INSTMENU/instmenu):
+  - size 101,228 bytes; SHA-256 edbd67086577aca858d3397485c4b2bf9e9ae74979551151b06b153be2a0a8ce
+  - ELF32 little-endian, SH-4, flags 0x9, NEEDED libgf.so.1,
+    libproject_qnxapp_collect_srvlayermanager_client.so, libc.so.2; FLAGS_1 NOW.
+  - .text 0x8dc0 (old 0x89c0), .rodata 0x892f (old 0x4da7), .bss 0x4c8d4 (same as old).
+  - 83 undefined symbol names: identical set to the official installer menu.
+  - Strings present: BMW CIC CPL + SD INT; by DotRhAM; github.com/DotRhAM/bmw-cic-cpl-sd-int;
+    FREE AND OPEN SOURCE; NON-COMMERCIAL ONLY; About this project; ABOUT THIS INSTALLER;
+    Chinese About page text.
+  - 107 embedded glyphs; all 9 About-page text lines have every code point in kImCnGlyphs.
+  - Official ntosh-gcc-3.3.5: compile and link rc=0 after final source edits.
+  - Not yet run on a QNX/CIC target; layout was checked against 1280x480 geometry only.
+
+Checksums of other files are in SHA256SUMS.txt in the release directory. License files are in the
+repository LICENSES/ and in the ZIP LICENSES/ directory. Source is at https://github.com/DotRhAM/bmw-cic-cpl-sd-int .

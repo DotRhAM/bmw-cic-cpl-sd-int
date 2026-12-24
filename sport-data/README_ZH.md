@@ -1,0 +1,138 @@
+# BMW CIC Sport Data — E/F 底盘通用（中文说明）
+
+> **[v1.1.1 热修 1](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/releases/tag/v1.1.1)** 修复了选中 Sport Data 并退回左侧后右侧仍显示旅程电脑的问题。已安装原版 v1.1.1 的车主请重新下载并直接覆盖安装，无需卸载。待实车验证。
+
+> **E/F 底盘通用 · 免费、源代码公开（非商业用途，Anthropic / Claude 除外），严格只读的全系宝马 CIC 原生实时性能数据插件（兼容 E 系与 F 系全系 CIC）。**  
+> 无需外接 OBD 盒子、无需手机投屏、无需常驻 U 盘——直接原生运行于 `HmiMain` 内部，与 `bmw-cic-mmi` CarPlay 零冲突共存。
+
+> **快速分流导航（点对应入口直接看）：**
+> - **新手车主看这里（小学生都能看懂的保姆级安装说明书）**：[`HUMAN_GUIDE_ZH.md`](HUMAN_GUIDE_ZH.md)（英文版：[`HUMAN_GUIDE.md`](HUMAN_GUIDE.md)）
+> - **AI / 开发者看这里（高密度架构、红线与扩展手册）**：[`AI_GUIDE.md`](AI_GUIDE.md)
+> - **直接下载安装包 / 卸载包 / 辅助工具**：前往仓库右侧 **Releases** 页面下载 `BMW-CIC-SportData-Install.zip`、`BMW-CIC-SportData-Uninstall.zip`、`BMW-CIC-Dump-HmiMain-USB.zip`、`BMW-CIC-RemoteHMI-Helper.exe`
+
+[English README](README.md) · [超简单说明书](HUMAN_GUIDE_ZH.md) · [AI 指南](AI_GUIDE.md) · [更新日志](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md) · [许可证：MITNC-NC-1.0](LICENSE)
+
+---
+
+## 核心特性
+
+- **100% 原生持久化**：手套箱 U 盘一键安装，**装完即可拔盘**，把原车 USB 口空出来接 CarPlay。
+- **严格只读诊断白名单**：源码与 `pid_map.ini` 双重强校验，仅放行 `1A / 21 / 22 / 2C10 / 2C01|03(F2xx/F3xx) / 3E`，**永久禁绝 `0x14` 清码及一切写入/编码/刷写服务**。
+- **全系 CIC 零变砖动态架构**：
+  - **主页面（车辆信息 → Sport Data）**：调用 `libAppFramework.A.so` / `libCoreFramework.A.so` 导出接口，天然跨 **`C08 ~ C1A` 所有 CIC 固件版本**安全通用。
+  - **顶部时间旁框 + 右侧分屏**：运行时 `dlsym` 动态解析 + 符号指纹严格匹配 `hmi_profile.ini`（内置实车验证 **B0909 / CIC.C0D**、**B1009 / K10234C** 与 **B1203 Build 72 / Build 105（CIC.C1A）**）。遇到未知固件自动静默安全降级，**绝不崩溃或循环重启**。
+  - **65 秒防循环重启熔断器**（`native_try.lock`）：仅在至少成功执行一次原生刷新并持续稳定 65 秒（130 tick，覆盖跨整分钟原厂 `setTime`）后才清除锁定；即使实验性 Profile 在启动初期异常，下次启动也会自动退回安全模式。
+- **5 项高频核心遥测 + 热车状态 / 实时车速 / 行程峰值**：冷却水温（`°C`）、机油温度（`°C`）、引擎转速（`rpm`）、电瓶电压（`V`）、剩余油量（`L`）+ 原厂续航里程（`km`），并附带纯软件热车状态（冷车/热车中/已热车）、E/F 系实时车速（`22 F4 0D` / `CCarSpeed2`）、行程峰值记忆（瞬时超时不清零）与右侧分屏动态标题。
+- **顶栏零闪烁无缝刷新**：实例级克隆 `CGfxLabel` 虚表拦截原厂 `setTime` 清空槽位，支持 6 选 1 单选菜单（关闭 / 水温 / 机油 / 转速 / 电压 / 油量）。
+- **右侧分屏原生集成**：**v1.1.1** 右推时交还 iDrive 控制，关闭时请求刷新旅程电脑，手动重新开启时请求打开原厂选择菜单。以上改动待实车验证。开启后将分屏菜单项（`cmdId=12`）改名为 `Sport Data`，采用左列大号纯数字 + 右列单位标签排版，彻底消除 `...` 截断。
+- **中英繁三语一键切换**：主页面内置「界面语言 / Language / 介面語言」按钮，实时在 **简体中文 / English / 繁體中文** 间循环切换并持久化至 `/mnt/hbdebug/sdata/lang.cfg`。
+- **CarPlay / Android Auto 无冲突共存**：采用 3 字母 `Plugins/SDP/` 目录与连接器 `<id>0</id>`（与 `wdijahah/bmw-cic-mmi` 的 `CPL`/`AAP` 在 C0D~C1A 全系一致），XML ID、导出符号与 HMI Hook 完全零交集；CarPlay 后台听歌切回原车时保留顶栏与右侧分屏（诊断日志准确记录 `/dev/shmem/cpl.route`，手动关闭用 `nobar.off`/`nosplit.off`）；安装与卸载绝不触碰 `CPL`/`AAP` 文件。
+
+---
+
+## 兼容矩阵
+
+### 车机固件（CIC HIGH）
+
+| 固件版本 | 主页面 + 实时总线 | 顶栏显示 + 右侧分屏 | 状态 |
+|---|---|---|---|
+| **CIC.C0D（`B0909-500-0920E Build 84`）** | 支持 | 支持（内置 Profile） | **实车全功能验收（E92 330i N52）** |
+| **CIC.C10 / K10234C（`B1009-500-1023AJ Build 100`，F02 等）** | 支持 | 支持（内置 B1009 Profile） | **F02 N52 主页面 / 右侧分屏 / 车速 / 油量 / 电瓶电压已实车跑通；引擎水温/油温/转速 `v1.1.0` 已合入 GMTP `b[11]=0x01` 与 F 系 UDS 遥测修复（Mock 回归通过，待实车复验）** |
+| **CIC.C1A（`B1203-490-1143A Build 72` / `M11432B`）** | 支持 | 支持（内置 B1203 Profile，含 `sub1`/`sub4` 多重继承拦截） | **实车验证：E89 Z4 28i N20（全部 5 项数据 + 右侧分屏实测完美）；E82 1M N54（主页 + 分屏已验）；E84 X1 N20 / 升级 `M11432B` 的 E9x（主页已验）；`v1.0.4` 已合入顶栏 `sub4` 修复** |
+| **CIC.C1A（`B1203-490-1215A Build 105`，F 系）** | 支持 | 支持（内置 Build 105 Profile + 65s 防重启锁原生 CDS 遥测源） | **F18 主页面 / 车速 / 油量 / 电瓶电压已实车跑通；引擎水温/油温/转速 `v1.1.0` 已合入原生 `mtp03` + GMTP `b[11]=0x01` 控制通道修复与多 Tester 自动探路 UDS 采集（Mock 回归通过，待实车复验）** |
+| **其它 CIC（C08 / C0A / C13 / C16）** | 支持 | 未提供 Profile 时自动安全降级 | 支持通过 `tools/gen_hmi_profile.py` 一键生成 |
+
+### 车型与发动机模板（`profiles/pid_maps/`）
+
+| 发动机 / 电脑型号 | 典型底盘 / 已测车型 | 模板文件 | 验证状态 |
+|---|---|---|---|
+| **N52 / N53 / N54（`MSV80` / `MSD80` / `MSD81`）** | **E92 330i (N52)**、**E82 1M (N54)**、E90/E93、E60、E70 | `e9x_e60_e70_n52_n53_n54_msv80_msd80.ini` | **E92 N52 全功能已验**；**E82 1M (`M11432B`) 主页+分屏已验** |
+| **F 系 N52 / N55 / N20（`MSV90` / `MEVD17.2` / `MEVD17.2.4` / `MSD87`）** | **F02 (N52 / `MSV90`)**、**F18 / F10 (`MEVD17.2` / `MEVD17.2.4`)** | `universal_autoprobe.ini`（内置自动识别） | **`v1.1.0` 已合入 GMTP `b[11]=0x01` 修复、多 Tester 自动探路、`22 F1 50` 识别与 `22 40 00` / `2C F3 03` 只读采集（Mock 回归通过，待实车复验）** |
+| **N55 / N20 / 后期 N46（`MEVD17.2` / `MEVD17.2.4` / `MEV17N46`）** | **E89 Z4 28i (N20)**、**E84 X1 (N20)**、E82/E9x 后期、F10、F25 | `e8x_e9x_f10_n55_n20_mevd172.ini` | **E89 Z4 28i（N20 / `MEVD17.2.4`）全 5 项实时数据与右侧分屏实测完美**；**E84 X1 加载与 `mtp03` 已验**；已内置 Bosch 供应商识别与官方 DID |
+| **S65 / S85（`MSS60` / `MSS65`）** | E9x M3, E60 M5, E63 M6 | `e9x_m3_e60_m5_s65_s85.ini` | 候选模板（待社区实车校验） |
+| **N63 / S63 V8（`MSD85` / `MEVD17.2.8`）** | E70/E71, F01, F10/F12 | `e70_f01_f10_n63_s63_v8.ini` | 候选模板（待社区实车校验） |
+| **M57 / N47 / N57 柴油（`DDE6` / `DDE7`）** | E60/E70/E9x/F10 | `diesel_m57_n47_n57_dde.ini` | 候选模板（待社区实车校验） |
+| **通用 OBD-II / UDS（`22 F4xx` + `21 0A`）** | 大多数宝马机型 | `obd_uds_generic_fallback.ini` | 内置默认后备 |
+| **通用自动探测默认模板** | 全系 E 系 / F 系 CIC | `universal_autoprobe.ini` | 默认全注释模板 |
+
+默认情况下留空/全注释 `pid_map.ini`（即 `universal_autoprobe.ini`）会自动启用**内置通用自动探测表**：通过 `0x12 1A 80`（`rsp[18]`：`0x04`=Siemens、`0x08`=Bosch）以及 F 系多 Tester 路由下的 `22 F1 50` 识别自动区分 DME 供应商与车型模板，确保 **E92 N52（`MSV80 22 40 00`，严格 `len=47`）**、**E89 N20 / N55 / 后期 N46（Bosch `MEVD17`/`MEV17` `22 40 00` `len=43..47`、`22 58 05`、`22 43 00`、`22 58 22`、`22 44 08`、`22 44 02`、`22 48 07`、`22 58 19`、`22 58 0C`）** 与 **F 系 `MSV90` / `MEVD17.2` / `MEVD17.2.4` / `MSD87`（`22 F1 50`、`22 40 00` 及只读 `2C F3 03` 动态块）** 零冲突精准解码，并包含实车已验 `KOMBI 21 0A` 油量、`KOMBI 21 21` 电压（4B mV）、OBD-UDS `22 F4xx`、`22 D10D` 及 CIC `22 17 0C` 兜底，内置全通道 15 秒冷却自动复活自愈机制。
+
+---
+
+## 快速安装
+
+**前置条件**：CIC 编码中需确认 `REMOTE_HMI = aktiv`（与 `wdijahah/bmw-cic-mmi` CarPlay 要求一致）。
+
+> **如何安全开启 `REMOTE_HMI = aktiv`**：
+> - **E 系 CIC + K+DCAN 线**：可使用仓库附带的独立 Windows 辅助工具 [`tools/win_remote_hmi_helper/`](tools/win_remote_hmi_helper/README.md)（基于官方 **NCS Expert + SP-Daten**，支持 1ms 串口/INI 体检、严格单行 `FSW_PSW.MAN` Diff 校验、自动备份防污染及窗口硬锁操作）。车机端主插件本体仍保持 **100% 严格只读**。
+> - **F 系 CIC**：K+DCAN / NCS Expert 不支持 F 系 `HU_CIC` 编码，请改用 **ENET 网线 + BimmerCode / E-Sys** 开启。
+
+1. 编译或下载 `BMW-CIC-SportData-Install.zip`，解压全部文件到 **FAT32 格式 U 盘根目录**。
+2. *（可选）* 按需将 `profiles/pid_maps/` 中对应模板复制到 `SDATA/pid_map.ini`，或将自己固件生成的配置复制到 `SDATA/hmi_profile.ini`。
+   - 安装包根目录的 `OPTIONAL_HMI_PROFILES/` 仅作参考/扩展模板（B0909、B1009 与 B1203 Build 72 / Build 105 均已内置，对应车主无需手动复制）。
+   - 升级时默认保留车机上已自定义的 `pid_map.ini`（如需更换模板请先用卸载盘清理）；若 U 盘中显式放置了 `SDATA/hmi_profile.ini` 则会直接覆盖更新（旧版自动备份至 `SDATA_EXPORT/`）。
+3. 车辆通电等待 CIC 完全启动后，将 U 盘插入**手套箱 USB 口**。
+4. 等待约 15~20 秒，装完后 CIC 会**自动黑屏重启**（与 CarPlay 相同，无需手动长按音量旋钮 25 秒）；重启后即可拔盘（可选在电脑确认 `DONE` 为 `OK`）。
+   - 内置字节级校验（`sdata_helper` 仅在 `/tmp` 运行，零 NOR/硬盘占用）：若未及时拔盘导致重启后再次扫描，全部一致会自动跳过重启，绝不死循环。
+   - 如希望关闭自动重启，可在 `SDATA/`（或 `SDATA_UNINSTALL/`）中放置空文件 `noreboot.off`。
+5. 进入 iDrive → **车辆信息 → Sport Data** 即可使用！
+
+如需彻底无损卸载，使用 `BMW-CIC-SportData-Uninstall.zip` 解压至 FAT32 U 盘根目录插入手套箱 USB 口，等待约 15~20 秒同样会**自动黑屏重启**生效（已卸载干净自动跳过重启防死循环，原日志与配置自动备份至 `SDATA_EXPORT/`，绝不触碰 CarPlay 与原厂文件）。
+
+---
+
+## 适配其他 CIC 固件的顶栏
+
+v1.1.1 的分屏覆盖还需在核心库中核对固件布局，仅使用外部配置文件无法启用。
+
+只需 3 步即可为你的 `HmiMain` 版本生成专属 `hmi_profile.ini`：
+
+1. 生成 100% 只读提取盘：`python3 tools/make_dump_hmimain_usb.py` → 解压 `out/BMW-CIC-Dump-HmiMain-USB.zip` 至 FAT32 U 盘（建议预留 **>= 200 MB** 空闲空间），插入手套箱 USB 口。
+   - **请务必等 U 盘指示灯停闪后再拔盘**：直接拷贝 `HmiMain` 约 **15~30 秒**；早期 CIC（IFS2 布局）会自动回退导出 128 MB 的 `fs0.img`，耗时约 **60~120 秒**，切勿提前拔盘！拔盘后请在电脑确认 U 盘生成 `DONE` 且内容为 `OK`。
+2. 在电脑运行纯 Python 3 离线分析工具（零外部工具依赖，直接支持 `HmiMain` 或整份 `fs0.img`）：
+   ```bash
+   python3 tools/gen_hmi_profile.py CIC_HMIMAIN_DUMP/HmiMain -o hmi_profile.ini
+   # 早期 CIC 若自动回退导出了 fs0.img，同样直接输入即可：
+   python3 tools/gen_hmi_profile.py CIC_HMIMAIN_DUMP/fs0.img -o hmi_profile.ini
+   ```
+3. 将 `hmi_profile.ini` 放入安装盘 `SDATA/` 目录（或 `/mnt/hbdebug/sdata/`）即可生效，也欢迎提交 PR 到 `profiles/hmi_profiles/` 造福同版本车友！
+
+> 该工具已通过实车 B0909 `HmiMain` 与 `fs0.img` 严格验证（`--verify-b0909`），全部 26 项符号与内部函数 100% 精确/同构还原。
+
+---
+
+## 从源码构建
+
+### 宿主机单元测试与端到端仿真（无需 SH-4 工具链）
+
+```bash
+python3 tools/build.py --host
+```
+
+### 全量 SH-4 QNX 6.3.2 交叉编译 + ELF 白名单校验 + 生成全部 U 盘包
+
+```bash
+python3 tools/build.py --all --qnx-root /path/to/qnx-sh4-toolchain
+# 或通过环境变量指定：
+QNX_ROOT=/path/to/qnx-sh4-toolchain python3 tools/build.py --all
+```
+
+> **工具链目录与 `mininc/` 说明**：`tools/build.py --sh4` 需要独立交叉编译器 `sh-unknown-nto-qnx6.3.0-gcc` / `-as` / `-ld`（自动探测 `usr/libexec/gcc/sh-unknown-nto-qnx6.3.0/` 下的 GCC 版本目录），以及位于 `<qnx-root>/mininc` 或 `<repo>/mininc` 的最小 C99 freestanding 头文件目录（`stdint.h`、`stddef.h`、`string.h`，未提交至本仓库）。若使用 Windows 官方 QNX Momentics 6.3.0 / 6.3.2（`qcc` / `ntosh-gcc`），可用 `python3 tools/pack_win_qnx_kit.py` 打包独立探针编译套件。仓库中的 `package/sport-data/`（`libsportdata.so`）仅作历史 CFW 兼容目标保留，现行默认安装路径为原生 RHMI 双层插件（`SDPlugin.so` + `libsportdata_core.so`）。
+
+所有生成的 SH-4 二进制均经过 `tools/verify_sh4_elf.py` 严格审计（零 libgcc helper、零禁止 libc 符号、无 `DT_TEXTREL`/`DF_TEXTREL`、`PT_GNU_STACK` 不可执行、精确 `DT_SONAME`、SysV `.hash`、`SDPlugin.so <= 24 KB`）。
+
+---
+
+## 贡献者
+
+- [@apolzhang-xiaokele](https://github.com/apolzhang-xiaokele) 在宝马 F18 523Li（N52）上进行了实车测试，并在 [Issue #1](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/issues/1) 中详细记录了车辆配置和五项数据均未显示的问题。
+
+## 安全声明与致谢
+
+- 本项目对车辆 ECU **严格只读**，不具备清故障码、屏蔽排放、刷写或控制执行器功能。
+- 插件安装在标准 `Plugins/` 目录，绝不修改原厂 `HmiMain`，并自带 65 秒跨整分钟熔断保护与独立无损卸载盘。
+- 许可证：**MIT + NO CLAUDE + NON-COMMERCIAL License (MITNC-NC-1.0)**（`LicenseRef-MITNC-NC-1.0`，基于 [the-shop/mitnc](https://github.com/the-shop/mitnc) 扩展禁止商用条款，详见 [LICENSE](LICENSE)）：
+  1. **个人车友完全免费**：允许自由用于个人车辆、非营利学习研究及完全免费的社区非营利分享与贡献；
+  2. **严禁任何商业用途与收费倒卖**：未经书面许可，禁止售卖本软件或预装 U 盘、禁止向车主收取安装/刷机/解锁/激活费用、禁止汽修店/改装店/电商/短视频平台有偿或变相收费分发、禁止捆绑任何付费硬件或服务销售；
+  3. **永久排除 Anthropic / Claude**：沿用 `MITNC-1.0` 排除条款，严禁 Anthropic, PBC 及其关联实体、爬虫、训练/评测管道、产品与内部研究模型使用（含向下传递与文本数据挖掘 opt-out）。由于含特定组织排除与非商用限制，按 OSI 定义属 **source-available（源码可用）** 自定义许可证。
+- 原生 `HmiMain` PluginApp 加载机制参考并致敬 [wdijahah/bmw-cic-mmi](https://github.com/wdijahah/bmw-cic-mmi)。

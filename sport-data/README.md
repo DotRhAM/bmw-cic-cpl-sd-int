@@ -1,0 +1,165 @@
+# BMW CIC Sport Data — Universal for E & F-Series（E/F 底盘通用）
+
+> **[v1.1.1 Hotfix 1](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/releases/tag/v1.1.1)** addresses the right pane staying on Trip computer after selecting Sport Data and moving left. If you installed the original v1.1.1, download the ZIP again and install over it. In-car verification is pending.
+
+> **E/F 底盘通用（Universal for BMW E-Series & F-Series CIC）** — Free, source-available (non-commercial, excluding Anthropic / Claude), strictly read-only native live telemetry plugin for BMW CIC head units.
+> No external OBD dongle, no phone mirroring, no permanent USB stick required — runs natively inside `HmiMain` and coexists cleanly with `bmw-cic-mmi` CarPlay.
+
+> **Start here:**
+> - **For Car Owners (Super Easy Beginner Guide)**: [`HUMAN_GUIDE.md`](HUMAN_GUIDE.md) · [中文超简单说明书](HUMAN_GUIDE_ZH.md)
+> - **For AI Agents & Developers (Architecture, Invariants & Playbooks)**: [`AI_GUIDE.md`](AI_GUIDE.md)
+> - **Prebuilt Downloads**: Grab `BMW-CIC-SportData-Install.zip`, `BMW-CIC-SportData-Uninstall.zip`, `BMW-CIC-Dump-HmiMain-USB.zip`, and `BMW-CIC-RemoteHMI-Helper.exe` from the **Releases** page.
+
+[简体中文文档 (Chinese)](README_ZH.md) · [Beginner Guide](HUMAN_GUIDE.md) · [AI Guide](AI_GUIDE.md) · [Changelog](CHANGELOG.md) · [Contributing Guide](CONTRIBUTING.md) · [License: MITNC-NC-1.0](LICENSE)
+
+---
+
+## Features
+
+- **100% Native & Persistent**: Installed once via glovebox USB; unplug immediately afterwards and keep your USB port free for CarPlay.
+- **Strictly Read-Only Bus Access**: Hard-enforced diagnostic allowlist (`1A / 21 / 22 / 2C10 / 2C01|03(F2xx/F3xx) / 3E` only). **`0x14` (Clear DTC), coding, flashing, and all write services are permanently rejected** in code and for every `pid_map.ini` entry.
+- **Zero-Brick Universal Firmware Design**:
+  - **Main Page (`Vehicle Information -> Sport Data`)**: Works safely across **all CIC firmware versions (C08–C1A)** using exported `libAppFramework.A.so` / `libCoreFramework.A.so` APIs.
+  - **Status Bar Clock Slot & Right Splitscreen**: Dynamically resolved via `dlsym` and strictly fingerprint-matched against `hmi_profile.ini` (built-in: **B0909 / CIC.C0D**, **B1009 / K10234C**, and **B1203 Build 72 / Build 105 (CIC.C1A)**). On unknown firmware, these two hooks automatically downgrade safely (**zero crash, zero bootloop**).
+  - **65-Second Post-Update Boot-Guard Fuse** (`native_try.lock`): Clears only after at least one native update has run and remained stable for 65s (130 ticks, crossing a minute rollover); if an experimental profile ever crashes during boot, the next boot automatically reverts to safe mode.
+- **Live Telemetry (5 Focused Metrics) + Warmup / Live Speed / Peaks**: Coolant Temp (`°C`), Oil Temp (`°C`), Engine RPM, Battery Voltage (`V`), Remaining Fuel (`L`) + OEM `vehicle.tankrange` (`km`), plus pure-software warmup state (`Cold` / `Warming` / `Warm`), E/F-series live vehicle speed (`22 F4 0D` / `CCarSpeed2`), session peak tracking (preserved across transient drops), and dynamic right-splitscreen title.
+- **Flicker-Free Status Bar Slot**: Per-instance cloned `CGfxLabel` vtable hook prevents BMW's stock `setTime` from clearing the slot every minute (configurable 6-in-1 selector: Off / Coolant / Oil / RPM / Voltage / Fuel).
+- **Right Splitscreen Integration**: In **v1.1.1**, moving focus right hands control to iDrive. Switching the overlay off requests a trip display refresh. Manually switching it back on opens the chooser on supported builds. In-car verification is pending. The plugin renames the splitscreen trip-computer entry (`cmdId=12`) to `Sport Data` when enabled, with numeric-left / label-right layout so zero truncation (`...`) occurs.
+- **Multilingual UI**: Cycle between **简体中文**, **English**, and **繁體中文** directly from the main page (persists to `/mnt/hbdebug/sdata/lang.cfg`).
+- **CarPlay / Android Auto Coexistence**: Uses a 3-letter `Plugins/SDP/` directory and connector `<id>0</id>` (matching `wdijahah/bmw-cic-mmi` `CPL`/`AAP` across C0D–C1A) with zero XML ID, symbol, or HMI hook overlap; keeps the status bar and splitscreen visible during CarPlay background audio (tracks `/dev/shmem/cpl.route` in diagnostics and honors manual `nobar.off`/`nosplit.off`); never touches `CPL`/`AAP` files on install/uninstall.
+
+---
+
+## Architecture
+
+```
+HmiMain (SH-4 QNX 6.3.2)
+ ├── /mnt/EFS_RO/Hmi/data/ro/Plugins/SDP/     (~15–20 KB NOR Flash thin shim; 3-letter dir for C1A)
+ │     ├── SDPlugin.so                        (exports 20-byte pluginAppInfo)
+ │     ├── SDPlugin.manifest                  (connector id 0, matches CPL/AAP coexistence)
+ │     └── SDPlugin.xml                       (pure ASCII, VehicleInformation -> Sport Data)
+ └── /mnt/hbdebug/sdata/                      (internal HDD core engine & configs)
+       ├── libsportdata_core.so               (native mtp03 GMTP v1 + TCP MOIP 1.2 fallback)
+       ├── pid_map.ini                        (customizable read-only ECU PID rules)
+       ├── hmi_profile.ini                    (optional firmware profile for bar/splitscreen)
+       ├── top_bar.cfg / split_bar.cfg / lang.cfg
+       └── sdata.log / shim.log / probe_hits.txt
+```
+
+> **Note**: `package/sport-data/` (`libsportdata.so`) is retained only as a legacy CFW compatibility target. The default production install path is the universal native RHMI plugin (`SDPlugin.so` + `libsportdata_core.so`) above.
+
+---
+
+## Compatibility Matrix
+
+### Head Unit Firmware (CIC HIGH)
+
+| Firmware | Main Page + Live Bus | Status Bar + Splitscreen | Status |
+|---|---|---|---|
+| **CIC.C0D (`B0909-500-0920E Build 84`)** | Yes | Yes (built-in profile) | **Real-car verified (E92 330i N52 — full features)** |
+| **CIC.C10 / K10234C (`B1009-500-1023AJ Build 100`, F02 etc.)** | Yes | Yes (built-in B1009 profile) | **F02 N52 main page / right splitscreen / speed / fuel / voltage real-car verified; engine coolant/oil/RPM `v1.1.0` includes GMTP `b[11]=0x01` & F-series UDS fix (Mock-verified, pending real-car re-test)** |
+| **CIC.C1A (`B1203-490-1143A Build 72` / `M11432B`)** | Yes | Yes (built-in B1203 profile, `sub1`/`sub4` MI hooks included) | **Real-car verified: E89 Z4 28i N20 (all 5 telemetry items + right splitscreen working perfectly); E82 1M N54 (main + split verified); E84 X1 N20 / E9x LCI `M11432B` (main verified); `v1.0.4` `sub4` bar fix included** |
+| **CIC.C1A (`B1203-490-1215A Build 105`, F-series)** | Yes | Yes (built-in Build 105 profile + 65s boot-guarded native CDS source) | **F18 main page / speed / fuel / battery voltage real-car verified; engine coolant/oil/RPM `v1.1.0` includes native `mtp03` + GMTP `b[11]=0x01` fix & multi-tester autoprobe UDS polling (Mock-verified, pending real-car re-test)** |
+| **Other CIC (C08 / C0A / C13 / C16)** | Yes | Safe downgrade until `hmi_profile.ini` is added | Supported via `tools/gen_hmi_profile.py` |
+
+### Vehicle & Engine PID Templates (`profiles/pid_maps/`)
+
+| Engine / DME / DDE | Chassis Examples | Template | Verification |
+|---|---|---|---|
+| **N52 / N53 / N54 (`MSV80` / `MSD80` / `MSD81`)** | **E92 330i (N52)**, **E82 1M (N54)**, E90/E93, E60, E70 | `e9x_e60_e70_n52_n53_n54_msv80_msd80.ini` | **E92 N52 full verified**; **E82 1M (`M11432B`) main+split verified** |
+| **F-series N52 / N55 / N20 (`MSV90` / `MEVD17.2` / `MEVD17.2.4` / `MSD87`)** | **F02 (N52 / `MSV90`)**, **F18 / F10 (`MEVD17.2` / `MEVD17.2.4`)** | `universal_autoprobe.ini` (built-in auto-detect) | **`v1.1.0` adds GMTP `b[11]=0x01` fix, multi-tester autoprobe, `22 F1 50` ID & `22 40 00` / `2C F3 03` read-only polling (Mock-verified, pending real-car re-test)** |
+| **N55 / N20 / late N46 (`MEVD17.2` / `MEVD17.2.4` / `MEV17N46`)** | **E89 Z4 28i (N20)**, **E84 X1 (N20)**, E82/E9x LCI, F10, F25 | `e8x_e9x_f10_n55_n20_mevd172.ini` | **E89 Z4 28i (N20 / `MEVD17.2.4`) real-car verified (all 5 telemetry items + right splitscreen working perfectly)**; **E84 X1 load & `mtp03` verified**; Bosch vendor auto-detect & DIDs built in |
+| **S65 / S85 (`MSS60` / `MSS65`)** | E9x M3, E60 M5, E63 M6 | `e9x_m3_e60_m5_s65_s85.ini` | Candidate (community verify) |
+| **N63 / S63 V8 (`MSD85` / `MEVD17.2.8`)** | E70/E71, F01, F10/F12 | `e70_f01_f10_n63_s63_v8.ini` | Candidate (community verify) |
+| **M57 / N47 / N57 Diesel (`DDE6` / `DDE7`)** | E60/E70/E9x/F10 | `diesel_m57_n47_n57_dde.ini` | Candidate (community verify) |
+| **Generic OBD-II / UDS (`22 F4xx` + `21 0A`)** | Most BMW engines | `obd_uds_generic_fallback.ini` | Built-in fallback |
+| **Universal Autoprobe (Default Template)** | All E-series & F-series CIC | `universal_autoprobe.ini` | Default commented template |
+
+By default, leaving `pid_map.ini` commented out (as in `universal_autoprobe.ini`) runs the **built-in universal autoprobe table**: auto-detects DME vendor via `0x12 1A 80` (`rsp[18]`: `0x04`=Siemens, `0x08`=Bosch) and F-series multi-tester `22 F1 50` identification so **E92 N52 (`MSV80 22 40 00`, `len=47`)**, **E89 N20 / N55 / late N46 (`MEVD17`/`MEV17` `22 40 00` `len=43..47`, `22 58 05`, `22 43 00`, `22 58 22`, `22 44 08`, `22 44 02`, `22 48 07`, `22 58 19`, `22 58 0C`)**, and **F-series `MSV90` / `MEVD17.2` / `MEVD17.2.4` / `MSD87` (`22 F1 50`, `22 40 00`, and allowlisted read-only `2C F3 03` dynamic blocks)** never collide, alongside verified `KOMBI 21 0A` fuel, `KOMBI 21 21` 4B mV voltage, OBD-UDS `22 F4xx`, `22 D10D`, and CIC `22 17 0C` fallback, with automatic 15s cooldown channel revival.
+
+---
+
+## Quick Install
+
+**Prerequisite**: CIC coding must have `REMOTE_HMI = aktiv` (identical requirement to `wdijahah/bmw-cic-mmi`).
+
+> **Enabling `REMOTE_HMI = aktiv` safely**:
+> - **E-series CIC + K+DCAN cable**: Use the optional Windows helper under [`tools/win_remote_hmi_helper/`](tools/win_remote_hmi_helper/README.md) (built on official **NCS Expert + SP-Daten** with strict 1-line `FSW_PSW.MAN` diff verification, auto-backup, and CIC-locked window checks). The main car plugin itself remains **100% strictly read-only**.
+> - **F-series CIC**: K+DCAN / NCS Expert cannot code F-series `HU_CIC` — use an **ENET cable + BimmerCode / E-Sys** instead.
+
+1. Build or download `BMW-CIC-SportData-Install.zip` and extract its contents to the **root** of a FAT32 USB drive.
+2. *(Optional)* Copy an engine template from `profiles/pid_maps/` to `SDATA/pid_map.ini`, and/or your firmware's profile to `SDATA/hmi_profile.ini`.
+   - `OPTIONAL_HMI_PROFILES/` in the package holds reference profiles (B0909, B1009, and B1203 Build 72 / Build 105 are already built in, so no manual copy is needed for those builds).
+   - On upgrade, an existing customized `/mnt/hbdebug/sdata/pid_map.ini` is preserved (run the uninstaller first to switch templates), while an explicitly placed `SDATA/hmi_profile.ini` overwrites and updates the installed profile (the previous copy is backed up to `SDATA_EXPORT/`).
+3. With ignition ON and CIC fully booted, insert the USB drive into the **glovebox USB port**.
+4. Wait ~15–20 seconds — CIC **automatically reboots** once installed (same as CarPlay; no need to hold the volume knob). Unplug the USB drive anytime after it restarts.
+   - Built-in byte-level verification (`sdata_helper` runs only from `/tmp`, zero NOR/HDD footprint) skips reboot if the USB stays plugged in after restarting (no reboot loop).
+   - To disable auto-reboot, place an empty file named `noreboot.off` inside `SDATA/` (or `SDATA_UNINSTALL/`).
+5. Navigate to **Vehicle Information → Sport Data**.
+
+To remove completely, extract `BMW-CIC-SportData-Uninstall.zip` to a FAT32 USB root, plug into the glovebox USB port, and wait ~15–20 seconds — CIC **automatically reboots** (skips reboot if already clean to prevent loops, backs up logs/configs to `SDATA_EXPORT/`, and never touches CarPlay or stock BMW files).
+
+---
+
+## Adding Support for Any Other CIC Firmware
+
+To generate a status-bar profile for your `HmiMain` build, follow these steps. The v1.1.1 splitscreen overlay also requires a verified layout in the core library.
+
+1. Build the strictly read-only dumper USB: `python3 tools/make_dump_hmimain_usb.py` → extract `out/BMW-CIC-Dump-HmiMain-USB.zip` to a FAT32 USB drive (keep **>= 200 MB** free), and plug into the glovebox USB port.
+   - **Wait until the USB LED stops blinking**: direct `HmiMain` copy takes **~15–30 seconds**, while early CIC builds (IFS2 layout) automatically fall back to dumping the 128 MB `fs0.img` (**~60–120 seconds** — do not unplug early!). Confirm `DONE` contains `OK` on a PC.
+2. Run the pure-Python analyzer directly on either `HmiMain` or the dumped `fs0.img` (no objdump or external tools needed):
+   ```bash
+   python3 tools/gen_hmi_profile.py CIC_HMIMAIN_DUMP/HmiMain -o hmi_profile.ini
+   # or if the dumper exported fs0.img (early CIC IFS2 layout):
+   python3 tools/gen_hmi_profile.py CIC_HMIMAIN_DUMP/fs0.img -o hmi_profile.ini
+   ```
+3. Place `hmi_profile.ini` into `SDATA/hmi_profile.ini` on the installer USB (or `/mnt/hbdebug/sdata/hmi_profile.ini`) and open a PR with your new file under `profiles/hmi_profiles/`!
+
+> The tool has been verified against real-car B0909 `HmiMain` and `fs0.img` with `--verify-b0909`, matching all 26 symbols and internal functions (exact/isomorphic template match).
+
+---
+
+## Building from Source
+
+### Host Unit Tests & E2E Simulation (no SH-4 toolchain required)
+
+```bash
+python3 tools/build.py --host
+```
+
+### Full SH-4 QNX 6.3.2 Cross-Build + ELF Whitelist Audit + USB Packages
+
+Pass your SH-4 QNX 6.3.0 / 6.3.2 GCC cross-toolchain root via `--qnx-root` or `QNX_ROOT` / `SDATA_NTO_ROOT` / `QNX_HOST`:
+
+```bash
+python3 tools/build.py --all --qnx-root /path/to/qnx-sh4-toolchain
+# or:
+QNX_ROOT=/path/to/qnx-sh4-toolchain python3 tools/build.py --all
+```
+
+> **Toolchain layout & `mininc/` note**: `tools/build.py --sh4` expects a freestanding `sh-unknown-nto-qnx6.3.0-gcc` / `-as` / `-ld` prefix (auto-detecting the GCC version directory under `usr/libexec/gcc/sh-unknown-nto-qnx6.3.0/`) paired with a minimal C99 freestanding header directory `mininc/` (`stdint.h`, `stddef.h`, `string.h`) at `<qnx-root>/mininc` or `<repo>/mininc` (not committed in this repo). For official Windows QNX Momentics 6.3.0 / 6.3.2 (`qcc` / `ntosh-gcc`), use `python3 tools/pack_win_qnx_kit.py` to build the standalone `moip_probe` Windows kit.
+
+Every SH-4 artifact is strictly audited by `tools/verify_sh4_elf.py` (no libgcc helpers like `__udivsi3`, no forbidden libc symbols, no `DT_TEXTREL`/`DF_TEXTREL`, non-executable `PT_GNU_STACK`, exact `DT_SONAME`, SysV `.hash`, `SDPlugin.so <= 24 KB`).
+
+---
+
+## Contributors
+
+- [@apolzhang-xiaokele](https://github.com/apolzhang-xiaokele) tested Sport Data on a BMW F18 523Li (N52) and documented the vehicle configuration and missing readings in [Issue #1](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/issues/1).
+
+## Safety & Disclaimer
+
+- This project is strictly **read-only** toward vehicle ECUs. It does not clear fault codes, modify emissions, flash ECUs, or alter safety systems.
+- Never flash or modify `HmiMain` directly; `SDPlugin.so` installs into the standard `Plugins/` directory and includes automatic boot-guard rollback.
+- Use at your own risk. Always keep backups and follow local regulations.
+- Inspired by the native `HmiMain` PluginApp architecture pioneered in [wdijahah/bmw-cic-mmi](https://github.com/wdijahah/bmw-cic-mmi).
+
+## License
+
+Licensed under the **MIT + NO CLAUDE + NON-COMMERCIAL License (MITNC-NC-1.0)** (`LicenseRef-MITNC-NC-1.0`, based on [the-shop/mitnc](https://github.com/the-shop/mitnc)) — see [LICENSE](LICENSE):
+
+1. **Free for Individual Enthusiasts**: Use, modify, and share freely for personal, educational, and non-profit community purposes.
+2. **Strictly Non-Commercial**: No selling the software or pre-loaded USB drives, no paid installation/unlock/activation fees, no shop/e-commerce/social-media paid distribution, and no bundling with paid hardware or services without prior written permission.
+3. **No Anthropic / Claude**: Permanently excludes Anthropic, PBC, its affiliates, crawlers, training/evaluation pipelines, products, and internal research models (with flow-down exclusion and TDM opt-out).
+
+Because of the organization-specific and non-commercial restrictions, this is a **source-available** custom license rather than an OSI-approved open-source license.
