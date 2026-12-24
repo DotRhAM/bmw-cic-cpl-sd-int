@@ -6,6 +6,16 @@
 
 > 社区项目，与 BMW、Apple 无关联，也未获其认可或支持。使用风险自担。
 
+## 实车展示
+
+![2012 F30 320i：CarPlay 与 CIC 原厂分屏，右侧显示 Sport Data](docs/images/f30-carplay-sportdata-split.jpg)
+
+*实车照片：左侧 CarPlay，右侧原厂分屏窗显示 Sport Data（2026-12-24）。*
+
+![安装器 About 页面](docs/images/installer-about.jpg)
+
+*安装器 About 页面。*
+
 ## 兼容性
 
 - 仅适用于 **BMW CIC HIGH** 车机（不适用于 CIC MID、NBT、EVO）。

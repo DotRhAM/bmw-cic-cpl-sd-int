@@ -6,6 +6,16 @@ A community, non-commercial package for BMW CIC HIGH head units. One USB install
 
 > Community project. Not affiliated with, endorsed by, or supported by BMW or Apple. Use at your own risk.
 
+## Gallery
+
+![2012 F30 320i: CarPlay beside the CIC native split screen, with Sport Data on the right](docs/images/f30-carplay-sportdata-split.jpg)
+
+*Real-car photo: CarPlay on the left and the native CIC split-screen pane showing Sport Data on the right (2026-12-24).*
+
+![Installer About page](docs/images/installer-about.jpg)
+
+*Installer About page.*
+
 ## Compatibility
 
 - **BMW CIC HIGH only** (not CIC MID, NBT or EVO).
