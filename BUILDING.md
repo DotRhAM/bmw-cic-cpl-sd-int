@@ -1,6 +1,6 @@
 # Building and verification notes
 
-This document describes how the 2026.12.24 integration build was produced. It is a record of the build work, not a one-command SDK distribution. The official QNX compiler and proprietary data are not included in this repository.
+This document describes how the 2026.12.24 integration build was produced and how the 2026-12-25 Sport Data v1.1.6 sync was rebuilt. It is a record of the build work, not a one-command SDK distribution. The official QNX compiler and proprietary data are not included in this repository.
 
 ## 1. Toolchain used
 
@@ -25,13 +25,13 @@ Build output was checked to be ELF32 little-endian SuperH SH, with the same NEED
 
 ## 3. Sport Data build
 
-The vendored tree is `sport-data/` (snapshot from `d82921f2`). The integration's changes are limited to XML ID renumbering and old-toolchain build compatibility; `git diff --no-index <upstream> sport-data` shows the exact edits. Key changes:
+The vendored tree is `sport-data/`, synced to upstream `9053c7dbff2214cb8393d3161e8ac55fad164925` (v1.1.6, 2026-12-24). Integration changes are XML ID renumbering, official-QNX-GCC3.3.5 build compatibility and the build-size adjustment below; compare against that upstream commit to see every edit.
 
-- `assets/sdata/SDPlugin.xml` and `include/sdata/sd_core_abi.h`: conflicting IDs shifted by +1000 (hmiState 50→1050, 70→1070; components 60–63→1060–1063, 71→1071, 72→1072, 74→1074, 75→1075; models 560–565→1560–1565). `tools/make_install_usb.py` validates 46 unique IDs with no overlap with the PR2 CarPlay or AAPlugin XML.
-- `tools/build.py`: accepts the official `ntosh-gcc-3.3.5.exe`/`ntosh-as.exe`/`ntosh-ld.exe`/`ntosh-strip.exe` path layout and its GCC 3.3.5 libgcc directory; drops flags the 2003 compiler does not understand (`-Wextra`, `-Werror`, `-fno-stack-protector`, `--isa=sh4`, `-nostdinc/-nostdinc++`, `--hash-style=sysv`, `-z text`); retries known old-Cygwin transient failures.
-- `tools/verify_sh4_elf.py`: allows the missing `PT_GNU_STACK` note because the official QNX 6.3.0 SP3 ld (2.12.1) does not emit it. Other ELF export/import/SONAME checks stay strict.
-- `python tools/build.py --sh4` (with the QNX toolchain path in `QNX_HOST`/`QNX_ROOT`) produced `SDPlugin.so` (16,356 B) and `libsportdata_core.so` (128,976 B). The helper binary was reused from the upstream v1.1.1 release because the repo snapshot did not include `src/plat/qnx_crt1_sh4.S` for its build; the helper source is unchanged.
-- Host-side Sport Data unit/E2E tests were not run in the integration environment (no host gcc/clang). Only ELF checks and the packaging validator were run.
+- `assets/sdata/SDPlugin.xml` and `include/sdata/sd_core_abi.h`: conflicting IDs shifted by +1000 (hmiState 50→1050, 70→1070; components/labels/buttons 60–63→1060–1063, 71→1071, 72→1072, 74→1074, 75→1075; models 560–566→1560–1566). **HINT is 1566**: keeping 566 would break the contiguous `SD_MODEL_OPT_OFF..SD_MODEL_OPT_HINT` range used by `publish_model`. New upstream Background polling UI keeps button 68, action 581 and model 598. `tools/make_install_usb.py` passes with 49 unique IDs; an independent comparison finds no overlap with CarPlay `CPPlugin.xml` (120 IDs) or Android Auto `AAPlugin.xml` (31 IDs).
+- `tools/build.py`: accepts the official `ntosh-gcc-3.3.5.exe`/`ntosh-as.exe`/`ntosh-ld.exe`/`ntosh-strip.exe` path layout and its GCC 3.3.5 libgcc directory; drops flags the 2003 compiler does not understand (`-Wextra`, `-Werror`, `-fno-stack-protector`, `--isa=sh4`, `-nostdinc/-nostdinc++`, `--hash-style=sysv`, `-z text`); retries known old-Cygwin transient failures. Upstream v1.1.6's `-ffunction-sections -fdata-sections` and link `--gc-sections` are kept. With GCC 3.3.5 at `-O2`, `libsportdata_core.so` was 139,324 B and failed the unchanged 128 KiB (`131,072` B) self-check; appending `-Os` to `sd_core_cflags` (only the sd_core translation units) yields 117,000 B and passes. No size limit was raised in the verifier.
+- `tools/verify_sh4_elf.py` still allows the missing `PT_GNU_STACK` note because the official QNX 6.3.0 SP3 ld (2.12.1) does not emit it; all other ELF export/import/SONAME checks stay strict. `tests/test_tools.py` accepts that documented exception. `tests/test_sd_plugin_host.c` now uses 2048 test-only model-text slots instead of 640, so renumbered IDs up to 1566 are stored and read correctly.
+- `python tools/build.py --sh4` with the QNX toolchain path in `QNX_HOST`/`QNX_TARGET` produced `SDPlugin.so` (17,104 B), `libsportdata_core.so` (117,000 B) and `sdata_helper` (3,764 B). v1.1.6 includes `src/plat/qnx_crt1_sh4.S`, so the helper is now built from source instead of reusing the upstream v1.1.1 binary. All six ELF profile checks and the XML validator pass (49 unique IDs).
+- Host-side tests were run on Linux/GCC 15 from a copy with `-D_DEFAULT_SOURCE` added to the host compile flags (needed to expose `usleep` under glibc in `-std=c99`; it does not affect the QNX build). Results: all core unit tests pass; four native split-screen simulations pass; MOIP 1.2 / GMTP E2E passes; 40 polling tests pass; `test_tools.py` reports 37 tests OK with 19 skipped in that environment. Details and hashes are in `verification.txt`.
 
 ## 4. Installer menu (com/instmenu)
 
@@ -41,6 +41,7 @@ The vendored tree is `sport-data/` (snapshot from `d82921f2`). The integration's
 - The CIC's proprietary `libgf` and `libproject_qnxapp_collect_srvlayermanager_client` are not available on a PC. `tools/instmenu-link-stubs/gf_stub.c` and `lmgr_stub.c` are **link-only** stubs created by DotRhAM; they are never installed on the CIC. The resulting binary has NEEDED `libgf.so.1`, `libproject_qnxapp_collect_srvlayermanager_client.so`, `libc.so.2`, `FLAGS_1 NOW`, and the same 83 undefined symbol names as the official installer-menu binary.
 - The Chinese/bilingual About page uses `com/instmenu/src/instmenu_cn.h`, generated by `python com/instmenu/tools/gen_cn_glyphs.py <path-to-NotoSansCJKsc-Regular.otf>` (Pillow, 22 px, threshold 80). The font itself is not redistributed; OFL text is in `LICENSES/OFL-NotoSansCJK.txt`.
 - Verification output for the binary is in [verification.txt](https://github.com/DotRhAM/bmw-cic-cpl-sd-int/blob/main/verification.txt). The text layout is calculated for 1280×480 and measured to fit within 1260 px. The rebuilt menu was subsequently installed on its target CIC as part of the public `2026.12.24` release and passed (owner report, 2026-12-24).
+- For the unreleased 2026-12-25 package only the version string was bumped: compiling the same source with `-DIM_VERSION='"2026.12.25"'` gives the same 101,228-byte binary except one byte (the version digit); it has not been re-tested in a car.
 
 ## 5. Assembling a full release payload
 
@@ -49,8 +50,8 @@ The source tree intentionally does not contain MFI, QNX compiler, or H.264 blob 
 1. Obtain the official upstream `2026.12.19-pr2` full package (with its blobs and installer).
 2. Overlay the newly built CPL runtime files from `cpl/tools/build.py` output (`CPL/libcicplay.so`, `CPL/CPPlugin.so`, `CPL/CPPlugin.xml` and any other built files changed by this integration).
 3. Add `SDATA/` and `OPTIONAL_HMI_PROFILES/` from the renumbered Sport Data package build, the `CPLSET` configuration listed in the README (including empty `nosvs.on` and `popups.on`), and the combined root `copie_scr.sh` that runs CarPlay then Sport Data in one run.
-4. Replace `INSTMENU/instmenu` with the new binary and update notices/OFL/version (`2026.12.24`) using this repository's files.
-5. Do **not** include `MFI/` in the public archive. Verify every zip entry and the SHA-256 values in the release manifest before publishing.
+4. Replace `INSTMENU/instmenu` with the new binary and update notices/OFL/version (`2026.12.25` for the 2026-12-25 unreleased package; the last public release remains `2026.12.24`) using this repository's files.
+5. Do **not** include `MFI/` in the public archive or any local package. Verify every zip entry and the SHA-256 values in the manifest before publishing.
 
 The public release is a **no-MFI ZIP**; users with their own lawfully obtained identity add `MFI/certificate.p7b` and `MFI/identity.pk8` themselves.
 
@@ -61,3 +62,4 @@ The public release is a **no-MFI ZIP**; users with their own lawfully obtained i
 - `readelf` checks for all five CPL binaries; no new undefined CPL dynamic imports compared with official upstream PR2. New GLIBC-incompatible functions from GCC 13 are not present because this is the official GCC 3.3.5 build.
 - Install menu binary: ELF32 little-endian SH4, flags 0x9, NEEDED list and undefined-symbol set as above; all About-page Unicode code points matched against embedded glyphs.
 - Real-car functional checks (2026-12-24): the core build was installed on a 2012 F30 320i 1215A and confirmed split-screen + CarPlay + microphone with no music. Afterwards the public `2026.12.24` release package, including the rebuilt branded installer menu and the Chinese/bilingual About page, was installed on the same car and passed. The owner also reports that the previous split-screen display frame/box is gone after this install. The CarPlay and Sport Data runtime files in the ZIP are unchanged from the core build.
+- 2026-12-25 unreleased Sport Data v1.1.6 source sync: QNX GCC 3.3.5 SH4 build PASS (all six ELF checks + 49-ID XML validator); host tests PASS after the test-only adaptations above (core, four native split-screen sims, MOIP/GMTP E2E, 40 polling tests, 37-test tools suite). This sync has not been run in a car. The CarPlay runtime is unchanged from 2026.12.24; Sport Data binaries and install scripts changed. See `verification.txt` and `CHANGELOG.md`.

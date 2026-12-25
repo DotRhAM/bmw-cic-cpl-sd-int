@@ -31,8 +31,9 @@ enum {
     SD_ACT_TOP_OPT_RPM   = 578u,
     SD_ACT_TOP_OPT_VOLT  = 579u,
     SD_ACT_TOP_OPT_FUEL  = 580u,
+    SD_ACT_TOGGLE_BG     = 581u,
 
-    /* 主界面 5 行数据 + 3 个菜单按钮 */
+    /* 主界面 5 行数据 + 4 个菜单按钮 */
     SD_MODEL_LINE_WT     = 590u,
     SD_MODEL_LINE_OIL    = 591u,
     SD_MODEL_LINE_RPM    = 592u,
@@ -41,6 +42,7 @@ enum {
     SD_MODEL_BTN_TOP     = 595u,
     SD_MODEL_BTN_SPLIT   = 596u,
     SD_MODEL_BTN_LANG    = 597u,
+    SD_MODEL_BTN_BG      = 598u,
 
     /* 二级顶栏设置菜单 6 个单选选项 + 1 行底部提示 */
     /* 2026-12-24 CPPlugin PR2 ID-conflict fix: old 560..565 -> 1560..1565. */
@@ -50,7 +52,7 @@ enum {
     SD_MODEL_OPT_RPM     = 1563u,
     SD_MODEL_OPT_VOLT    = 1564u,
     SD_MODEL_OPT_FUEL    = 1565u,
-    SD_MODEL_OPT_HINT    = 566u,
+    SD_MODEL_OPT_HINT    = 1566u,
 
     /* 原厂数据请求模型（v7 已彻底移除车速 vehicle.speed） */
     SD_DATA_TANKRANGE    = 531u,
@@ -66,6 +68,7 @@ enum {
 #define SD_TOP_BAR_CFG      "/mnt/hbdebug/sdata/top_bar.cfg"
 #define SD_TOP_TEMP_CFG     "/mnt/hbdebug/sdata/top_temp.cfg"
 #define SD_SPLIT_BAR_CFG    "/mnt/hbdebug/sdata/split_bar.cfg"
+#define SD_POLL_BG_CFG      "/mnt/hbdebug/sdata/poll_bg.cfg"
 #define SD_SNAPSHOT_PATH    "/mnt/hbdebug/sdata/snapshot.txt"
 #define SD_PROBE_HITS_LOG   "/mnt/hbdebug/sdata/probe_hits.txt"
 #define SD_LOG_PATH         "/mnt/hbdebug/sdata/sdata.log"

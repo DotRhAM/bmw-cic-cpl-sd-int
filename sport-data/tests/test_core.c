@@ -54,23 +54,97 @@ static void test_split_hidden_chooser(void)
         int open;
         vt[slot] = (void *)test_visible_in_tree;
         vt[slot + 1u] = (void *)test_local_only;
-        open = split_selector_visible(&menu, slot, tree);
-        assert(open == 1 && split_plan(&rows, 1, 1, open, v, u) == SPLIT_IDLE);
+        open = split_list_visible(&menu, slot, tree);
+        assert(open == 1 && split_trip_blocked(&rows, open, 1));
         menu.parent = 0;
-        open = split_selector_visible(&menu, slot, tree);
-        assert(open == 0 && split_plan(&rows, 1, 1, open, v, u) == SPLIT_PAINT);
+        open = split_list_visible(&menu, slot, tree);
+        assert(open == 0 && !split_trip_blocked(&rows, open, 1));
+        assert(split_plan(&rows, 1, 1, 0, v, u) == SPLIT_PAINT);
         split_painted(&rows, v, u);
         menu.parent = 1;
-        open = split_selector_visible(&menu, slot, tree);
-        assert(open == 1 && split_plan(&rows, 1, 1, open, v, u) == SPLIT_RESTORE);
+        open = split_list_visible(&menu, slot, tree);
+        assert(open == 1 && split_trip_blocked(&rows, open, 0));
+        assert(rows.painted && !rows.visible_last);
+        assert(split_trip_blocked(&rows, -1, 1));
+        assert(!split_trip_blocked(&rows, 0, 0));
+        assert(split_plan(&rows, 0, 1, 0, v, u) == SPLIT_RESTORE);
+        rows.painted = 0;
+        assert(split_trip_blocked(&rows, 0, 0));
         menu.local = 0;
-        assert(split_selector_visible(&menu, slot, tree) == 0);
+        assert(split_list_visible(&menu, slot, tree) == 0);
         vt[slot] = (void *)test_local_only;
-        assert(split_selector_visible(&menu, slot, tree) < 0);
+        assert(split_list_visible(&menu, slot, tree) < 0);
         vt[slot] = NULL;
-        assert(split_selector_visible(&menu, slot, tree) < 0);
+        assert(split_list_visible(&menu, slot, tree) < 0);
     }
     puts("[PASS] test_split_hidden_chooser");
+}
+
+static void test_split_off_on_visible_trip(void)
+{
+    split_rows_t s = {0};
+    char v[5][32] = {"26", "26", "0", "12.2", "15.5"};
+    char u[5][16] = {"C", "C", "rpm", "V", "L"};
+    int i, ctrl = 0, trip = 0, next = 0;
+    assert(split_bind_trip(&s, &ctrl, &trip));
+
+    /* A trip list which still reports local visibility can belong to a
+     * hidden panel. Don't repaint it or consume the pending OFF there. */
+    assert(split_plan(&s, 1, 1, 0, v, u) == SPLIT_PAINT);
+    split_painted(&s, v, u);
+    assert(split_plan(&s, 0, -1, 0, v, u) == SPLIT_IDLE);
+    assert(split_plan(&s, 0, 0, 0, v, u) == SPLIT_IDLE);
+    assert(!split_bind_trip(&s, &ctrl, &trip));
+    assert(s.painted && !s.visible_last);
+    assert(split_plan(&s, 0, 1, 0, v, u) == SPLIT_RESTORE);
+    s.painted = 0;
+    assert(split_plan(&s, 0, 1, 0, v, u) == SPLIT_IDLE);
+
+    /* The trip pane is still selected when ON is pressed from the left.
+     * Resume it immediately, including when all 10 cells are unchanged. */
+    for (i = 0; i < 8; ++i) {
+        assert(split_plan(&s, 1, 1, 0, v, u) == SPLIT_PAINT);
+        split_painted(&s, v, u);
+        assert(split_plan(&s, 0, 1, 0, v, u) == SPLIT_RESTORE);
+        s.painted = 0;
+    }
+    split_painted(&s, v, u);
+    assert(split_bind_trip(&s, &ctrl, &next));
+    assert(split_plan(&s, 0, 1, 0, v, u) == SPLIT_IDLE);
+    split_painted(&s, v, u);
+    assert(split_bind_trip(&s, &trip, &next));
+    assert(split_plan(&s, 0, 1, 0, v, u) == SPLIT_IDLE);
+    puts("[PASS] test_split_off_on_visible_trip");
+}
+
+static void test_split_focus_transitions(void)
+{
+    enum split_phase p = SPLIT_LEFT;
+    int i;
+    assert(split_phase_next(p, 0, 0, 0) == SPLIT_LEFT);
+    for (i = 0; i < 250; ++i) {
+        p = split_phase_next(p, 1, 0, 0);
+        assert(p == SPLIT_RIGHT);
+    }
+    /* The pane can drop focus a tick before its chooser is visible. */
+    p = split_phase_next(p, 0, 0, 0);
+    assert(p == SPLIT_SETTLING);
+    p = split_phase_next(p, 0, 1, 0);
+    assert(p == SPLIT_PICKER);
+    p = split_phase_next(p, 0, 0, 1);
+    assert(p == SPLIT_PICKER);
+    p = split_phase_next(p, 0, 0, 0);
+    assert(p == SPLIT_SETTLING);
+    p = split_phase_next(p, 1, 0, 0);
+    assert(p == SPLIT_RIGHT);
+    p = split_phase_next(p, 0, 0, 0);
+    assert(p == SPLIT_SETTLING);
+    assert(split_phase_next(p, 0, 0, 0) == SPLIT_LEFT);
+    assert(split_phase_next(p, 0, 0, -1) == SPLIT_UNKNOWN);
+    assert(split_phase_next(p, 2, 0, 0) == SPLIT_UNKNOWN);
+    assert(split_phase_next(p, 0, 2, 0) == SPLIT_UNKNOWN);
+    assert(split_phase_next(p, 1, 1, 0) != SPLIT_LEFT);
+    puts("[PASS] test_split_focus_transitions");
 }
 
 static void test_split_handoff(void)
@@ -87,10 +161,19 @@ static void test_split_handoff(void)
     strcpy(v[2], "709");
     assert(split_plan(&s, 1, 1, 0, v, u) == SPLIT_PAINT);
     split_painted(&s, v, u);
-    /* Video: push right, use the stock selector, return left, then switch off. */
-    assert(split_plan(&s, 1, 1, 1, v, u) == SPLIT_RESTORE);
+    /* A right push must not call the trip controller, even once, while
+     * the focus outline is moving. A deferred OFF must survive that gap. */
+    for (i = 0; i < 24; ++i) {
+        assert(split_plan(&s, i < 12, 1, 1, v, u) == SPLIT_IDLE);
+        assert(s.painted && !s.visible_last);
+    }
+    assert(split_plan(&s, 0, 1, 0, v, u) == SPLIT_RESTORE);
     s.painted = 0;
-    for (i = 0; i < 12; ++i) assert(split_plan(&s, 1, 1, 1, v, u) == SPLIT_IDLE);
+    assert(split_plan(&s, 0, 1, 0, v, u) == SPLIT_IDLE);
+    assert(split_plan(&s, 1, 1, 0, v, u) == SPLIT_PAINT);
+    split_painted(&s, v, u);
+    assert(split_plan(&s, 1, 1, 1, v, u) == SPLIT_IDLE);
+    assert(s.painted && !s.visible_last);
     assert(split_plan(&s, 1, 1, 0, v, u) == SPLIT_PAINT);
     split_painted(&s, v, u);
     assert(split_plan(&s, 0, 1, 0, v, u) == SPLIT_RESTORE);
@@ -103,7 +186,63 @@ static void test_split_handoff(void)
     split_painted(&s, v, u);
     assert(split_plan(&s, 0, 0, 0, v, u) == SPLIT_IDLE);
     assert(split_plan(&s, 0, 1, 0, v, u) == SPLIT_RESTORE);
+    /* A constantly changing RPM must not prevent periodic repair of cells
+     * independently refreshed by the factory trip computer. */
+    assert(split_plan(&s, 1, 1, 0, v, u) == SPLIT_PAINT);
+    split_painted(&s, v, u);
+    for (i = 0; i < 3; ++i) {
+        v[2][0] = (char)('1' + i);
+        assert(split_plan(&s, 1, 1, 0, v, u) == SPLIT_PAINT);
+        split_painted(&s, v, u);
+    }
+    assert(split_plan(&s, 1, 1, 0, v, u) == SPLIT_PAINT);
     puts("[PASS] test_split_handoff");
+}
+
+/* A native trip update can arrive after any paint and before the next
+ * 500 ms tick. Letting it through even for one frame is a regression. */
+static void test_split_trip_writes(void)
+{
+    split_rows_t s = {0};
+    int ctrl = 0, trip = 0, other = 0, i, col;
+    int rows[5] = {6, 2, 1, 8, 5};
+    int duplicate[5] = {6, 2, 1, 2, 5};
+    int missing[5] = {6, 2, -1, 8, 5};
+    char v[5][32] = {"66", "58", "1337", "14.3", "14.0"};
+    char u[5][16] = {"C", "C", "rpm", "V", "L"};
+    assert(split_bind_trip(&s, &ctrl, &trip));
+    assert(split_track_rows(&s, rows));
+    assert(!split_cell_command(&s, &trip, 2, 1)); /* not painted yet */
+    split_painted(&s, v, u);
+    /* The video shows travel time/distance replacing commands 2/3,
+     * then consumption/average speed replacing 4/5 on a different tick. */
+    for (i = 0; i < 5; ++i) {
+        for (col = 1; col <= 2; ++col) {
+            assert(split_cell_command(&s, &trip, rows[i], col) == i + 1);
+            assert(!split_cell_command(&s, &other, rows[i], col));
+        }
+        assert(!split_cell_command(&s, &trip, rows[i], 0));
+        assert(!split_cell_command(&s, &trip, rows[i], 3));
+    }
+    assert(!split_cell_command(&s, &trip, -1, 2));
+    assert(!split_cell_command(&s, &trip, 4, 1));
+    assert(split_trip_blocked(&s, 1, 1));
+    assert(!split_cell_command(&s, &trip, 2, 1));
+    split_painted(&s, v, u);
+    assert(split_plan(&s, 0, 1, 0, v, u) == SPLIT_RESTORE);
+    assert(!split_cell_command(&s, &trip, 2, 1));
+    split_painted(&s, v, u);
+    assert(!split_track_rows(&s, duplicate));
+    assert(!split_cell_command(&s, &trip, 2, 1));
+    assert(!split_track_rows(&s, missing));
+    rows[1] = 3;
+    assert(split_track_rows(&s, rows) && split_full_refresh(&s));
+    split_painted(&s, v, u);
+    assert(!split_cell_command(&s, &trip, 2, 1));
+    assert(split_cell_command(&s, &trip, 3, 1) == 2);
+    assert(split_bind_trip(&s, &ctrl, &other));
+    assert(!split_cell_command(&s, &other, 3, 1));
+    puts("[PASS] test_split_trip_writes");
 }
 
 static void test_math(void)
@@ -824,7 +963,7 @@ static void test_v7_topbar_menu_and_split(void)
     assert(sdata_str_eq(main_lines[3], "电瓶电压      13.3 V"));
     assert(sdata_str_eq(main_lines[4], "剩余油量      14.8 L  (185 km)"));
     assert(sdata_str_eq(main_lines[5], "顶栏显示      机油温度 >"));
-    assert(sdata_str_eq(main_lines[6], "右侧分屏      已开启(选Sport Data)"));
+    assert(sdata_str_eq(main_lines[6], "右侧分屏      已开启"));
 
     sdata_format_v7_main_lines(&tel, SDATA_BAR_OFF, 0, main_lines);
     assert(sdata_str_eq(main_lines[5], "顶栏显示      关闭 >"));
@@ -958,7 +1097,7 @@ static void test_hmi_profile_i18n_and_pid_templates(void)
     sdata_format_main_lines_lang(&tel, SDATA_BAR_WT, 1, SDATA_LANG_EN, SDATA_NATIVE_ACTIVE, lines);
     assert(sdata_str_eq(lines[0], "Coolant Temp  91 \xc2\xb0" "C  [Ready]"));
     assert(sdata_str_eq(lines[5], "Top Bar       Coolant >"));
-    assert(sdata_str_eq(lines[6], "Splitscreen   ON (pick Sport Data)"));
+    assert(sdata_str_eq(lines[6], "Splitscreen   ON"));
     assert(sdata_str_eq(lines[7], "Language      English >"));
 
     sdata_format_main_lines_lang(&tel, SDATA_BAR_WT, 1, SDATA_LANG_EN, SDATA_NATIVE_NO_PROFILE, lines);
@@ -981,7 +1120,7 @@ static void test_hmi_profile_i18n_and_pid_templates(void)
     assert(sdata_str_eq(lines[3], "電瓶電壓      14.1 V"));
     assert(sdata_str_eq(lines[4], "剩餘油量      25.5 L"));
     assert(sdata_str_eq(lines[5], "頂欄顯示      冷卻水溫 >"));
-    assert(sdata_str_eq(lines[6], "右側分屏      已開啟(選Sport Data)"));
+    assert(sdata_str_eq(lines[6], "右側分屏      已開啟"));
     assert(sdata_str_eq(lines[7], "介面語言      繁體中文 >"));
 
     sdata_format_main_lines_lang(&tel, SDATA_BAR_WT, 0, SDATA_LANG_ZH_TW, SDATA_NATIVE_ACTIVE, lines);
@@ -1235,6 +1374,223 @@ static void test_bosch_mevd17_and_vendor_isolation(void)
     }
 
     printf("[PASS] test_bosch_mevd17_and_vendor_isolation\n");
+}
+
+static void test_retry_interrupted_readings(void)
+{
+    uint8_t frame[47] = { 0x62u, 0x40u, 0x00u };
+    sdata_autoprobe_t ap;
+    sdata_pid_map_t map;
+    sdata_telemetry_t tel;
+    const uint32_t start = 0xffffffc0u;
+    uint32_t i;
+    frame[19] = 187u;
+    sdata_pid_map_load_universal_autoprobe(&map);
+    sdata_autoprobe_init(&ap);
+    sdata_telemetry_init(&tel, 15000u);
+    /* Cold start with all Siemens rules exhausted. Ineligible Bosch
+     * entries must not keep the Siemens channel from entering cooldown. */
+    for (i = 0; i < map.count; ++i) {
+        if (map.rules[i].channel == SDATA_CH_WT &&
+            sdata_pid_rule_vendor_matches(&map.rules[i], SDATA_DME_VENDOR_SIEMENS)) {
+            sdata_autoprobe_mark_miss(&ap, i);
+            sdata_autoprobe_mark_miss(&ap, i);
+        }
+    }
+    sdata_autoprobe_prepare_round(&ap, &map, 0u, SDATA_DME_VENDOR_SIEMENS);
+    assert(ap.ch_all_dead[SDATA_CH_WT]);
+    sdata_autoprobe_prepare_round(&ap, &map, 14999u, SDATA_DME_VENDOR_SIEMENS);
+    assert(ap.rule_dead[1]);
+    sdata_autoprobe_prepare_round(&ap, &map, 15000u, SDATA_DME_VENDOR_SIEMENS);
+    assert(!ap.rule_dead[1] && !ap.locked[SDATA_CH_WT]);
+    assert(!tel.ch[SDATA_CH_WT].valid);
+
+    /* A formerly good block gets a single bounded retry even while a
+     * different rule remains eligible. Check wraparound of the ms clock. */
+    assert(sdata_autoprobe_try_lock(&ap, &map, 1u, frame, sizeof(frame), &tel, start));
+    for (i = 0; i < SDATA_AUTOPROBE_UNLOCK_FAILS; ++i)
+        sdata_autoprobe_note_locked_fail(&ap, &map, SDATA_CH_WT, 1u);
+    sdata_autoprobe_prepare_round(&ap, &map, start + 1999u, SDATA_DME_VENDOR_SIEMENS);
+    assert(ap.rule_dead[1]);
+    sdata_autoprobe_prepare_round(&ap, &map, start + 2000u, SDATA_DME_VENDOR_BOSCH);
+    assert(ap.rule_dead[1]);
+    sdata_autoprobe_prepare_round(&ap, &map, start + 2000u, SDATA_DME_VENDOR_SIEMENS);
+    assert(!ap.rule_dead[1] && !ap.locked[SDATA_CH_WT]);
+    sdata_autoprobe_mark_miss(&ap, 1u);
+    assert(ap.rule_dead[1]);
+    sdata_autoprobe_prepare_round(&ap, &map, start + 3999u, SDATA_DME_VENDOR_SIEMENS);
+    assert(ap.rule_dead[1] && tel.ch[SDATA_CH_WT].updated_ms == start);
+    sdata_telemetry_expire(&tel, start + 15000u);
+    sdata_autoprobe_prepare_round(&ap, &map, start + 15000u, SDATA_DME_VENDOR_SIEMENS);
+    assert(!ap.rule_dead[1] && !tel.ch[SDATA_CH_WT].valid);
+    frame[19] = 191u;
+    assert(sdata_autoprobe_try_lock(&ap, &map, 1u, frame, sizeof(frame), &tel, start + 15001u));
+    assert(tel.ch[SDATA_CH_WT].value == 95 && ap.locked[SDATA_CH_WT]);
+    sdata_autoprobe_reset(&ap);
+    assert(ap.last_good[SDATA_CH_WT] == 0u);
+    puts("[PASS] test_retry_interrupted_readings");
+}
+
+static void test_n62_tue2(void)
+{
+    uint8_t id[32] = {0x5a, 0x80, 0, 0, 7, 0x60, 9, 0x23, 0, 0x22, 0, 0x20, '7', 'Q'};
+    uint8_t data[56] = {0x62, 0x40, 0};
+    sdata_pid_map_t map;
+    sdata_telemetry_t tel;
+    unsigned i, n;
+    id[18] = SDATA_DME_VENDOR_BOSCH;
+    assert(!sdata_is_n62_tue2(NULL, 31u));
+    for (i = 0; i <= sizeof(id); ++i)
+        assert(sdata_is_n62_tue2(id, i) == (i == 31u));
+    for (i = 0; i < 31u; ++i) {
+        int relevant = i < 2u || (i >= 4u && i <= 7u) || (i >= 10u && i <= 13u) || i == 18u;
+        id[i] ^= 1u;
+        assert(sdata_is_n62_tue2(id, 31u) == !relevant);
+        id[i] ^= 1u;
+    }
+    sdata_pid_map_load_n62_tue2(&map);
+    sdata_telemetry_init(&tel, 0u);
+    data[10] = 8u; data[11] = 0xf4u;
+    data[17] = 0x58u; data[18] = 0x8au;
+    assert(map.count >= 4u);
+    for (i = 0; i < map.count; ++i) {
+        sdata_pid_rule_t *rule = &map.rules[i];
+        assert(sdata_diag_allowed(rule->req, rule->req_len));
+        if (i >= 2u) {
+            assert(rule->ecu != SDATA_ECU_DME);
+            assert(rule->channel == SDATA_CH_VOLT || rule->channel == SDATA_CH_FUEL);
+            continue;
+        }
+        assert(rule->ecu == SDATA_ECU_DME && rule->dme_vendor == SDATA_DME_VENDOR_BOSCH);
+        assert(rule->req_len == 3u && rule->req[0] == 0x22u && rule->req[1] == 0x40u && !rule->req[2]);
+        for (n = 0u; n <= sizeof(data); ++n)
+            assert(sdata_pid_decode_and_apply(rule, data, n, &tel, 1u) == (n == 55u));
+        for (n = 0u; n < 3u; ++n) {
+            data[n] ^= 1u;
+            assert(!sdata_pid_decode_and_apply(rule, data, 55u, &tel, 2u));
+            data[n] ^= 1u;
+        }
+    }
+    assert(tel.ch[SDATA_CH_WT].value == 55 && tel.ch[SDATA_CH_RPM].value == 573);
+    assert(!tel.ch[SDATA_CH_OIL].valid);
+    data[10] = data[11] = data[18] = 0xffu;
+    for (i = 0u; i < 2u; ++i)
+        assert(!sdata_pid_decode_and_apply(&map.rules[i], data, 55u, &tel, 3u));
+    data[10] = data[11] = 0u; data[18] = 192u;
+    for (i = 0u; i < 2u; ++i)
+        assert(sdata_pid_decode_and_apply(&map.rules[i], data, 55u, &tel, 4u));
+    assert(tel.ch[SDATA_CH_RPM].value == 0 && tel.ch[SDATA_CH_WT].value == 96);
+    assert(!tel.ch[SDATA_CH_OIL].valid);
+    printf("[PASS] test_n62_tue2\n");
+}
+
+static void test_dde7_kwp(void)
+{
+    /* DIAG high/low, VAR ASCII. Nearby unsupported variants must stay generic. */
+    static const uint8_t ids[][3] = {
+        {0x10, 'W', 'A'}, {0x11, 'W', 'A'}, {0x20, 'W', 'A'},
+        {0x10, 'W', 'B'}, {0x11, 'W', 'B'}, {0x30, 'W', 'B'},
+        {0x40, 'W', 'B'}, {0x60, 'W', 'B'}, {0x10, 'W', 'D'},
+        {0x30, 'W', 'D'}, {0x10, 'W', 'E'}, {0x10, 'X', 'Y'},
+        {0x20, 'X', 'Y'}, {0x20, 'Z', 'Z'}
+    };
+    uint8_t ident[61] = {0x5a, 0x80};
+    uint8_t pair[7] = {0x6c, 0x10, 0x06, 0x8b, 0x45, 0x16};
+    sdata_pid_map_t map, sample;
+    sdata_telemetry_t t;
+    unsigned i;
+    ident[18] = SDATA_DME_VENDOR_BOSCH;
+    assert(!sdata_is_dde7_kwp(NULL, 60u));
+    for (i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i) {
+        memcpy(ident + 11, ids[i], 3);
+        assert(sdata_is_dde7_kwp(ident, 31u));
+        assert(sdata_is_dde7_kwp(ident, 60u));
+        ident[10] = 1;
+        assert(!sdata_is_dde7_kwp(ident, 60u));
+        ident[10] = 0;
+    }
+    for (i = 0; i <= sizeof(ident); ++i)
+        assert(sdata_is_dde7_kwp(ident, i) == (i == 31u || i == 60u));
+    ident[12] = 'W'; ident[13] = 'B';
+    assert(!sdata_is_dde7_kwp(ident, 60u));  /* D71N47B0 */
+    ident[11] = 0x50;
+    assert(!sdata_is_dde7_kwp(ident, 60u));  /* D71N47D0 */
+    ident[11] = 0x10; ident[18] = SDATA_DME_VENDOR_SIEMENS;
+    assert(!sdata_is_dde7_kwp(ident, 60u));
+    ident[18] = SDATA_DME_VENDOR_BOSCH; ident[0] = 0x62;
+    assert(!sdata_is_dde7_kwp(ident, 60u));
+
+    sdata_pid_map_load_dde7_kwp(&map);
+    assert(!map.loaded_from_file && map.count == 16u);
+    assert(sdata_pid_map_load_file(&sample, "profiles/pid_maps/e84_20d_n47.ini") == 0);
+    assert(sample.loaded_from_file && sample.count == map.count);
+    assert(memcmp(sample.rules, map.rules, sizeof(map.rules)) == 0);
+    for (i = 0; i < map.count; ++i)
+        assert(sdata_diag_allowed(map.rules[i].req, map.rules[i].req_len));
+    sdata_telemetry_init(&t, 0u);
+    assert(!sdata_pid_decode_and_apply(&map.rules[0], pair, 5u, &t, 1u));
+    assert(!sdata_pid_decode_and_apply(&map.rules[0], pair, 7u, &t, 1u));
+    pair[1] = 0x11;
+    assert(!sdata_pid_decode_and_apply(&map.rules[1], pair, 6u, &t, 1u));
+    pair[1] = 0x10;
+    assert(sdata_pid_decode_and_apply(&map.rules[0], pair, 6u, &t, 1u));
+    assert(sdata_pid_decode_and_apply(&map.rules[1], pair, 6u, &t, 1u));
+    assert(t.ch[SDATA_CH_RPM].value == 837 && t.ch[SDATA_CH_WT].value == 76);
+    memset(pair + 2, 0xff, 4);
+    for (i = 0; i < 6u; ++i)
+        assert(!sdata_pid_decode_and_apply(&map.rules[i], pair, map.rules[i].min_rsp_len, &t, 2u));
+    puts("[PASS] test_dde7_kwp");
+}
+
+static void test_dde606_measurements(void)
+{
+    uint8_t id[60] = { 0x5au, 0x80u, 0, 0, 0x07u, 0x81u, 0x11u, 0x51u };
+    uint8_t pair[7] = { 0x6cu, 0x10u, 0, 0, 0x09u, 0x57u, 0 }; /* 0 rpm, -10 C */
+    uint8_t single[4] = { 0x6cu, 0x10u, 0x40u, 0 };           /* 63 km/h */
+    sdata_pid_map_t map;
+    sdata_telemetry_t tel;
+    unsigned i;
+    id[18] = SDATA_DME_VENDOR_BOSCH;
+    id[33] = 0x04u; id[34] = 0x71u; id[35] = 0x84u; id[36] = 0x90u;
+    assert(sdata_is_dde606_m57(id, sizeof(id)));
+    assert(!sdata_is_dde606_m57(NULL, sizeof(id)));
+    assert(!sdata_is_dde606_m57(id, sizeof(id) - 1u));
+    for (i = 0; i < sizeof(id); ++i) {
+        int relevant = i < 2u || (i >= 4u && i <= 7u) || i == 18u ||
+                       (i >= 33u && i <= 36u);
+        id[i] ^= 1u;
+        assert(sdata_is_dde606_m57(id, sizeof(id)) == !relevant);
+        id[i] ^= 1u;
+    }
+    sdata_pid_map_load_dde606(&map);
+    sdata_telemetry_init(&tel, 0u);
+    for (i = 0; i < map.count; ++i) {
+        assert(sdata_diag_allowed(map.rules[i].req, map.rules[i].req_len));
+    }
+    assert(sdata_pid_decode_and_apply(&map.rules[0], pair, 6u, &tel, 1u));
+    assert(tel.ch[SDATA_CH_WT].value == -10);
+    assert(sdata_pid_decode_and_apply(&map.rules[1], pair, 6u, &tel, 1u));
+    assert(tel.ch[SDATA_CH_RPM].value == 0);
+    assert(!sdata_pid_decode_and_apply(&map.rules[0], pair, 5u, &tel, 2u));
+    assert(!sdata_pid_decode_and_apply(&map.rules[0], pair, 7u, &tel, 2u));
+    assert(!sdata_pid_decode_and_apply(&map.rules[2], pair, 6u, &tel, 2u));
+    pair[1] = 0x11u;
+    assert(!sdata_pid_decode_and_apply(&map.rules[0], pair, 6u, &tel, 2u));
+    pair[1] = 0x10u;
+    pair[4] = pair[5] = 0xffu;
+    assert(!sdata_pid_decode_and_apply(&map.rules[0], pair, 6u, &tel, 3u));
+    assert(sdata_pid_decode_and_apply(&map.rules[1], pair, 6u, &tel, 3u));
+    assert(tel.ch[SDATA_CH_WT].value == -10);
+    pair[4] = 0x2cu; pair[5] = 0xf1u; /* Real numeric 143 C must still be displayed. */
+    assert(sdata_pid_decode_and_apply(&map.rules[0], pair, 6u, &tel, 4u));
+    assert(tel.ch[SDATA_CH_WT].value == 143);
+    pair[4] = 0x40u;
+    assert(!sdata_pid_decode_and_apply(&map.rules[0], pair, 6u, &tel, 5u));
+    assert(sdata_pid_decode_and_apply(&map.rules[6], single, 4u, &tel, 6u));
+    assert(tel.ch[SDATA_CH_SPD].value == 63);
+    single[2] = single[3] = 0xffu;
+    assert(!sdata_pid_decode_and_apply(&map.rules[6], single, 4u, &tel, 7u));
+    printf("[PASS] test_dde606_measurements\n");
 }
 
 static void test_b1203_b105_and_cds_decode(void)
@@ -1524,7 +1880,7 @@ static void test_b1203_b105_and_cds_decode(void)
     printf("[PASS] test_b1203_b105_and_cds_decode\n");
 }
 
-static void test_thermal_peaks_speed_and_split_title(void)
+static void test_thermal_live_values_and_split_title(void)
 {
     sdata_telemetry_t tel;
     sdata_pid_map_t umap;
@@ -1575,7 +1931,7 @@ static void test_thermal_peaks_speed_and_split_title(void)
     sdata_telemetry_set_num(&tel, SDATA_CH_WT, 114, SDATA_SRC_MOIP, 170u);
     assert(sdata_thermal_state(&tel) == SDATA_THERM_HOT);
 
-    /* 2. 行程峰值维护与主界面排版（当前值等于峰值时不显示；回落后显示；超时绝不清零） */
+    /* 2. 读数回落时仅保留实时数值和水温状态，检查简中、英文、繁中。 */
     sdata_telemetry_init(&tel, 1000u);
     sdata_telemetry_set_num(&tel, SDATA_CH_WT, 90, SDATA_SRC_MOIP, 100u);
     sdata_telemetry_set_num(&tel, SDATA_CH_OIL, 105, SDATA_SRC_MOIP, 100u);
@@ -1588,29 +1944,45 @@ static void test_thermal_peaks_speed_and_split_title(void)
     assert(sdata_str_eq(lines[2], "引擎转速      4800 rpm"));
     assert(sdata_str_eq(lines[3], "电瓶电压      14.1 V  |  118 km/h"));
 
+    sdata_telemetry_set_num(&tel, SDATA_CH_WT, 88, SDATA_SRC_MOIP, 200u);
     sdata_telemetry_set_num(&tel, SDATA_CH_OIL, 95, SDATA_SRC_MOIP, 200u);
     sdata_telemetry_set_num(&tel, SDATA_CH_RPM, 750, SDATA_SRC_MOIP, 200u);
     sdata_telemetry_set_num(&tel, SDATA_CH_SPD, 42, SDATA_SRC_MOIP, 200u);
     sdata_format_main_lines_lang(&tel, SDATA_BAR_WT, 1, SDATA_LANG_ZH, SDATA_NATIVE_ACTIVE, lines);
-    assert(sdata_str_eq(lines[1], "机油温度      95 \xc2\xb0" "C  (峰 105)"));
-    assert(sdata_str_eq(lines[2], "引擎转速      750 rpm  (峰 4800)"));
-    assert(sdata_str_eq(lines[3], "电瓶电压      14.1 V  |  42 km/h (峰 118)"));
+    assert(sdata_str_eq(lines[0], "冷却水温      88 °C  [就绪]"));
+    assert(sdata_str_eq(lines[1], "机油温度      95 \xc2\xb0" "C"));
+    assert(sdata_str_eq(lines[2], "引擎转速      750 rpm"));
+    assert(sdata_str_eq(lines[3], "电瓶电压      14.1 V  |  42 km/h"));
 
     sdata_format_main_lines_lang(&tel, SDATA_BAR_WT, 1, SDATA_LANG_EN, SDATA_NATIVE_ACTIVE, lines);
-    assert(sdata_str_eq(lines[1], "Oil Temp      95 \xc2\xb0" "C  (Pk 105)"));
-    assert(sdata_str_eq(lines[2], "Engine RPM    750 rpm  (Pk 4800)"));
-    assert(sdata_str_eq(lines[3], "Battery Volt  14.1 V  |  42 km/h (Pk 118)"));
+    assert(sdata_str_eq(lines[0], "Coolant Temp  88 °C  [Ready]"));
+    assert(sdata_str_eq(lines[1], "Oil Temp      95 \xc2\xb0" "C"));
+    assert(sdata_str_eq(lines[2], "Engine RPM    750 rpm"));
+    assert(sdata_str_eq(lines[3], "Battery Volt  14.1 V  |  42 km/h"));
 
     sdata_format_main_lines_lang(&tel, SDATA_BAR_WT, 1, SDATA_LANG_ZH_TW, SDATA_NATIVE_ACTIVE, lines);
-    assert(sdata_str_eq(lines[1], "機油溫度      95 \xc2\xb0" "C  (峰 105)"));
-    assert(sdata_str_eq(lines[2], "引擎轉速      750 rpm  (峰 4800)"));
-    assert(sdata_str_eq(lines[3], "電瓶電壓      14.1 V  |  42 km/h (峰 118)"));
+    assert(sdata_str_eq(lines[0], "冷卻水溫      88 °C  [就緒]"));
+    assert(sdata_str_eq(lines[1], "機油溫度      95 \xc2\xb0" "C"));
+    assert(sdata_str_eq(lines[2], "引擎轉速      750 rpm"));
+    assert(sdata_str_eq(lines[3], "電瓶電壓      14.1 V  |  42 km/h"));
 
-    /* 超时后当前值失效，但本次行程峰值保留 */
+    {
+        char snap[2048];
+        assert(sdata_telemetry_format_snapshot(&tel, NULL, 1, 200u, snap, sizeof(snap)) > 0u);
+        assert(strstr(snap, "thermal=") != NULL);
+        assert(strstr(snap, "peak") == NULL);
+    }
+
+    /* 超时后撤回当前值和就绪标记，恢复后只显示新样本。 */
     sdata_telemetry_expire(&tel, 2000u);
-    assert(!tel.ch[SDATA_CH_RPM].valid && tel.peak_rpm_valid && tel.peak_rpm == 4800);
-    assert(!tel.ch[SDATA_CH_SPD].valid && tel.peak_spd_valid && tel.peak_spd == 118);
-    assert(!tel.ch[SDATA_CH_OIL].valid && tel.peak_oil_valid && tel.peak_oil == 105);
+    assert(!tel.ch[SDATA_CH_RPM].valid && !tel.ch[SDATA_CH_SPD].valid);
+    assert(!tel.ch[SDATA_CH_OIL].valid && !tel.ch[SDATA_CH_WT].valid);
+    sdata_format_main_lines_lang(&tel, SDATA_BAR_WT, 1, SDATA_LANG_EN, SDATA_NATIVE_ACTIVE, lines);
+    assert(sdata_str_eq(lines[0], "Coolant Temp  --"));
+    assert(sdata_str_eq(lines[2], "Engine RPM    --"));
+    sdata_telemetry_set_num(&tel, SDATA_CH_RPM, 680, SDATA_SRC_MOIP, 2010u);
+    sdata_format_main_lines_lang(&tel, SDATA_BAR_WT, 1, SDATA_LANG_EN, SDATA_NATIVE_ACTIVE, lines);
+    assert(sdata_str_eq(lines[2], "Engine RPM    680 rpm"));
 
     /* 3. 标准只读 0x12 22 F4 0D 规则与 B1203 CCarSpeed2 解码 */
     sdata_pid_map_load_universal_autoprobe(&umap);
@@ -1634,7 +2006,24 @@ static void test_thermal_peaks_speed_and_split_title(void)
     assert(sdata_native_decode_cds_speed(1, 0xffffu, &spd_kmh) == 0);
     assert(sdata_native_decode_cds_speed(0, (uint16_t)(80u << 6), &spd_kmh) == 0);
 
-    printf("[PASS] test_thermal_peaks_speed_and_split_title\n");
+    printf("[PASS] test_thermal_live_values_and_split_title\n");
+}
+
+static void test_b1003_main_only(void)
+{
+    uint32_t syms[SDATA_HMI_SYM_COUNT] = {
+        0x08d02178u, 0x08d0e1b4u, 0x08d0e3acu, 0x08dc72f4u, 0x08d19278u,
+        0x08ce069cu, 0x08cbbf44u, 0x08d01bdcu, 0x08d3fdd0u, 0x08d47f3cu, 0x08d3e900u
+    };
+    unsigned i;
+    assert(sdata_native_b1003_main_only(syms, 0x08d3ff20u));
+    assert(!sdata_native_b1003_main_only(syms, 0x08d3ff24u));
+    for (i = 0u; i < SDATA_HMI_SYM_COUNT; ++i) {
+        syms[i] ^= 4u;
+        assert(!sdata_native_b1003_main_only(syms, 0x08d3ff20u));
+        syms[i] ^= 4u;
+    }
+    puts("[PASS] test_b1003_main_only");
 }
 
 static void test_f_series_uds_and_f303(void)
@@ -1672,6 +2061,30 @@ static void test_f_series_uds_and_f303(void)
 
     assert(sdata_extract_f150_dme_info(r_dde7, sizeof(r_dde7), &idx, &prof) == SDATA_DME_VENDOR_BOSCH);
     assert(idx == 0x0f10a0u && prof == SDATA_F150_PROF_BOSCH_DIESEL);
+    {
+        static const uint32_t diesel[] = {0x0f10a0u, 0x0f17b0u, 0x0f17b4u, 0x0f17b8u,
+            0x0f17bcu, 0x0f1ef0u, 0x0f1740u, 0x0f18a0u, 0x0f1920u, 0x0f1f70u,
+            0x0f1f80u, 0x0f1f90u, 0x0f1fa0u};
+        uint8_t id[6] = {0x62, 0xf1, 0x50, 0x0f};
+        sdata_pid_map_t map;
+        unsigned i;
+        for (i = 0; i < sizeof(diesel) / sizeof(diesel[0]); ++i) {
+            id[4] = (uint8_t)(diesel[i] >> 8);
+            id[5] = (uint8_t)diesel[i];
+            assert(sdata_extract_f150_dme_info(id, 6u, &idx, &prof) == SDATA_DME_VENDOR_BOSCH);
+            assert(idx == diesel[i] && prof == SDATA_F150_PROF_BOSCH_DIESEL);
+            id[5] ^= 1u;
+            assert(sdata_extract_f150_dme_info(id, 6u, &idx, &prof) == SDATA_DME_VENDOR_ANY);
+        }
+        sdata_pid_map_load_dde7_uds(&map);
+        assert(!map.loaded_from_file && map.count == 10u);
+        for (i = 0; i < map.count; ++i) {
+            const sdata_pid_rule_t *r = &map.rules[i];
+            assert(sdata_diag_allowed(r->req, r->req_len));
+            if (r->ecu == SDATA_ECU_DME)
+                assert(r->req_len == 3u && r->req[0] == 0x22u && r->req[1] == 0xf4u);
+        }
+    }
 
     assert(sdata_extract_f150_dme_info(r_unk, sizeof(r_unk), &idx, &prof) == SDATA_DME_VENDOR_ANY);
     assert(idx == 0x123456u && prof == SDATA_F150_PROF_NONE);
@@ -1704,6 +2117,14 @@ static void test_f_series_uds_and_f303(void)
         assert(sdata_decode_f_series_4000(mevd_49, sizeof(mevd_49), SDATA_F150_PROF_BOSCH_GAS,
                                           &wt_ok, &wt_c, &rpm_ok, &rpm_v) == 1);
         assert(wt_ok && wt_c == 92 && rpm_ok && rpm_v == 961);
+
+        msv90_35[19] = mevd_49[22] = 0xffu;
+        assert(sdata_decode_f_series_4000(msv90_35, sizeof(msv90_35), SDATA_F150_PROF_SIEMENS_GAS,
+                                          &wt_ok, &wt_c, &rpm_ok, &rpm_v) == 1);
+        assert(!wt_ok && rpm_ok && rpm_v == 961);
+        assert(sdata_decode_f_series_4000(mevd_49, sizeof(mevd_49), SDATA_F150_PROF_BOSCH_GAS,
+                                          &wt_ok, &wt_c, &rpm_ok, &rpm_v) == 1);
+        assert(!wt_ok && rpm_ok && rpm_v == 961);
 
         memset(short_26, 0, sizeof(short_26));
         short_26[0] = 0x62u; short_26[1] = 0x40u; short_26[2] = 0x00u;
@@ -1927,11 +2348,19 @@ int main(void)
     test_autoprobe_and_utf16();
     test_v7_topbar_menu_and_split();
     test_split_handoff();
+    test_split_trip_writes();
+    test_split_focus_transitions();
+    test_split_off_on_visible_trip();
     test_split_hidden_chooser();
     test_hmi_profile_i18n_and_pid_templates();
     test_bosch_mevd17_and_vendor_isolation();
+    test_retry_interrupted_readings();
+    test_n62_tue2();
+    test_dde7_kwp();
+    test_dde606_measurements();
     test_b1203_b105_and_cds_decode();
-    test_thermal_peaks_speed_and_split_title();
+    test_thermal_live_values_and_split_title();
+    test_b1003_main_only();
     test_f_series_uds_and_f303();
     test_moip_fseries_enhancements();
     printf("ALL CORE UNIT TESTS PASSED.\n");

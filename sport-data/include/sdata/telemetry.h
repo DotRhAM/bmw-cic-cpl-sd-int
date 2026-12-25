@@ -68,7 +68,8 @@ typedef enum {
     SDATA_ENC_U16_LE,
     SDATA_ENC_S16_BE,
     SDATA_ENC_GEAR_ASCII,
-    SDATA_ENC_GEAR_BMW_CODE
+    SDATA_ENC_GEAR_BMW_CODE,
+    SDATA_ENC_DDE606_BE   /* Built-in M57 measurement words, never user-selected */
 } sdata_enc_t;
 
 typedef struct sdata_pid_rule {
@@ -128,15 +129,6 @@ typedef struct sdata_telemetry {
     uint8_t             last_raw_rsp[32];
     uint16_t            last_raw_len;
     uint8_t             last_raw_ecu;
-    /* 本次通电行程峰值记录（超时撤回绝不清零） */
-    int                 peak_wt_valid;
-    int32_t             peak_wt;
-    int                 peak_oil_valid;
-    int32_t             peak_oil;
-    int                 peak_rpm_valid;
-    int32_t             peak_rpm;
-    int                 peak_spd_valid;
-    int32_t             peak_spd;
 } sdata_telemetry_t;
 
 void sdata_telemetry_init(sdata_telemetry_t *t, uint32_t timeout_ms);
@@ -154,11 +146,22 @@ int sdata_pid_decode_and_apply(const sdata_pid_rule_t *rule,
 /* 从 0x12 1A 80 应答中提取 DME 供应商标识 (ID_LIEF_NR: 0x04=Siemens, 0x08=Bosch, 0=未知) */
 uint8_t sdata_extract_1a80_vendor(const uint8_t *rsp, size_t len);
 
+/* #9. Match only the DDE606 hardware pair reported on the E61 525d. */
+int sdata_is_dde606_m57(const uint8_t *rsp, size_t len);
+void sdata_pid_map_load_dde606(sdata_pid_map_t *map);
+int sdata_is_n62_tue2(const uint8_t *rsp, size_t len);
+void sdata_pid_map_load_n62_tue2(sdata_pid_map_t *map);
+int sdata_is_dde7_kwp(const uint8_t *rsp, size_t len);
+/* The KWP map also has the standard UDS fallback. The UDS-only map never
+ * queries a KWP measurement block or interprets a gasoline DME offset. */
+void sdata_pid_map_load_dde7_kwp(sdata_pid_map_t *map);
+void sdata_pid_map_load_dde7_uds(sdata_pid_map_t *map);
+
 /* F 系 0x12 22 F1 50 (24-bit 诊断索引) 精细引擎配置类型 */
 #define SDATA_F150_PROF_NONE         0u
 #define SDATA_F150_PROF_SIEMENS_GAS  1u /* MSV90 (0F13E0) / MSD87 (0F1370/0F1380) */
 #define SDATA_F150_PROF_BOSCH_GAS    2u /* MEVD172 (0F13F0) / MEVD1724 (0F1810) / MEVD1725 / MEVD172Y / N55_ALP / DME_BX8 */
-#define SDATA_F150_PROF_BOSCH_DIESEL 3u /* DDE7 (0F10A0 / 0F17B0..BC / 0F1EF0) */
+#define SDATA_F150_PROF_BOSCH_DIESEL 3u /* DDE7, exact ECU 12 diagnostic index */
 
 /* 从 0x12 22 F1 50 应答 (62 F1 50 <b3 b4 b5>) 提取 DME 供应商、24-bit 诊断索引与引擎配置类型 */
 uint8_t sdata_extract_f150_dme_info(const uint8_t *rsp, size_t len,
@@ -191,12 +194,15 @@ void sdata_pid_map_load_e92_autoprobe(sdata_pid_map_t *map);
 
 #define SDATA_AUTOPROBE_UNLOCK_FAILS 10u
 #define SDATA_AUTOPROBE_REVIVE_MS    15000u
+#define SDATA_AUTOPROBE_RETRY_MS      2000u
 
 /* 自动探测锁存器：为每个通道选择首个返回正响应且数值合法的候选规则并锁定 */
 typedef struct sdata_autoprobe {
     uint8_t  locked[SDATA_CH_COUNT];       /* 1 表示该通道已锁存规则 */
     uint8_t  locked_rule[SDATA_CH_COUNT];  /* 锁存的 map->rules 索引 */
     uint8_t  locked_fails[SDATA_CH_COUNT]; /* 已锁通道连续失败计数，达到阈值自动解锁重探 */
+    uint8_t  last_good[SDATA_CH_COUNT];    /* Last validated rule index + 1, zero until a hit */
+    uint32_t last_try_ms[SDATA_CH_COUNT];  /* Last hit or targeted retry, not a sample timestamp */
     uint8_t  ch_all_dead[SDATA_CH_COUNT];  /* 1 表示该通道所有启用候选均已死锁等待冷却复活 */
     uint32_t ch_dead_since_ms[SDATA_CH_COUNT];
     uint8_t  rule_dead[SDATA_PID_MAX_RULES];/* 连续 NRC/不支持的候选自动跳过 */
@@ -213,6 +219,8 @@ void sdata_autoprobe_note_locked_fail(sdata_autoprobe_t *ap, const sdata_pid_map
                                       uint8_t ch, uint32_t rule_idx);
 int  sdata_autoprobe_maybe_revive(sdata_autoprobe_t *ap, const sdata_pid_map_t *map,
                                   uint32_t now_ms, uint32_t revive_ms);
+void sdata_autoprobe_prepare_round(sdata_autoprobe_t *ap, const sdata_pid_map_t *map,
+                                   uint32_t now_ms, uint8_t vendor);
 int  sdata_autoprobe_try_lock(sdata_autoprobe_t *ap, const sdata_pid_map_t *map,
                               uint32_t rule_idx, const uint8_t *rsp, size_t len,
                               sdata_telemetry_t *t, uint32_t now_ms);

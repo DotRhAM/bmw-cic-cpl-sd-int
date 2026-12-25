@@ -1,5 +1,61 @@
 # Changelog / 更新日志
 
+## v1.1.6 (2026-12-24) — 海外 F10、柴油适配与分屏菜单 / F10 gateways, diesel readings and splitscreen
+
+- 合入 #3 和 #4 的海外 F10 诊断通道回退，减少重复界面刷新。已识别的 F 系柴油电脑使用标准读数，535d 的实际覆盖范围仍待回传确认。
+- 合入 #2 X1 E84 20d 等匹配的 E 系 DDE7 读数，以及 #11 E70 N62_TUE2 水温、转速。#10 E60 B1003 Build 51 自动选 ID 124，仅支持主页。保留有效的自定义标定。
+- 在支持的车机上开启 Sport Data 的「右侧分屏」后，「分屏显示内容」里的「旅程电脑」改名为 **Sport Data**。右侧标题仍为「旅程电脑」，焦点由 iDrive 管理。关闭后恢复原车菜单名称和旅程数据。
+- RightFocus Test3 已通过实车测试。合并后的 v1.1.6 仍待实车复验。保留 v1.1.5 Hotfix 1 的断线重连、固定分屏读数保护和 M57 DDE606 适配。
+- 可直接覆盖安装 v1.1.5（含 Hotfix 1）或 RightFocus Test3。请查看 U 盘根目录 `SD116.TXT` 的最后一段记录。
+
+- Added the overseas F10 local TCP fallback from #3 and #4 and reduced duplicate UI updates. Recognized F-series diesels use standard readings. 535d coverage still needs an in-car check.
+- Added readings for matching E-series DDE7 units including X1 E84 20d (#2), and coolant and RPM for E70 N62_TUE2 (#11). B1003 Build 51 (#10) uses ID 124 and the main page only. Active custom maps take priority.
+- On supported CIC units, enabling the overlay changes **Trip computer** to **Sport Data** only in the **Splitscreen content** menu. The pane title stays **Trip computer** and iDrive controls focus. Turning the overlay off restores the menu label and trip readings.
+- RightFocus Test3 passed an in-car test. The merged v1.1.6 build still needs an in-car check. It retains automatic reconnection, stable pinned readings and M57 DDE606 support from v1.1.5 Hotfix 1.
+- Install directly over v1.1.5, including Hotfix 1, or RightFocus Test3. Check the last entry in `SD116.TXT` at the root of the USB drive.
+
+## v1.1.5 Hotfix 1 (2026-12-24)
+
+- 针对 E92 330i 行驶中丢失读数的反馈，自动重试曾经读到的项目。发动机和仪表连续多轮同时失联时尝试重连。过期的值仍显示为横杠。
+- 右侧固定显示时，阻止原车旅程数据短暂盖住五行读数。保留原车「旅程电脑」名称、左右切换和内容选择。上述两项更新已通过模拟测试，仍待实车确认。
+- 原版 v1.1.5 用户可重新下载同名安装包直接覆盖。车主在 [#9](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/issues/9#issuecomment-8028837571) 的实拍图中已显示水温、油温和转速。
+
+- Retry previously working readings after a dropout. Reconnect after sustained loss of both engine and cluster readings. Expired values still show dashes.
+- Protect the five pinned values from factory trip refreshes. Keep the stock Trip computer title, focus and content picker. Both fixes have passed simulation and await in-car verification.
+- Download the updated installer to upgrade directly from the original v1.1.5. The owner in [#9](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/issues/9#issuecomment-8028837571) shared a photo showing coolant, oil and RPM.
+
+## v1.1.5 (2026-12-24) — 分屏焦点与 E61 525d / Right pane and E61 525d
+
+- 沿用实车验证过的 Test1 分屏逻辑。开启右侧显示后，iDrive 继续管理焦点，菜单和标题均保留「旅程电脑」。关闭后恢复原车旅程数据。
+- 修复 [#9](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/issues/9) 中无效填充值被当作 143°C 水温的问题。默认配置识别这台 E61 525d 的 M57 DDE606，读取水温、机油温度、转速和车速。保留原有电压、油量和自定义标定。原始日志回放已消除误报，新读数已通过模拟测试，待实车核对。
+- 可直接覆盖 v1.1.3、v1.1.4 或分屏测试版。新安装记录在 `SD115.TXT`。
+
+- iDrive manages focus and keeps the Trip computer menu and title. One vehicle test confirmed that the Test1 fix lets the controller return left. Turning the overlay off restores the stock trip data.
+- Fix the false 143°C coolant reading from padding in [#9](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/issues/9). With the default map, the matching M57 DDE606 uses dedicated coolant, oil, RPM and speed readings. Voltage, fuel and existing custom maps are preserved. Recorded responses verified the false reading fix. The new measurements passed simulation and await in-car confirmation.
+- Upgrade directly from v1.1.3, v1.1.4 or a split-screen test build. Installation status goes to `SD115.TXT`.
+
+## v1.1.4 (2026-12-24) — 右侧分屏与安装状态 / Split screen and USB installation
+
+- 关闭 Sport Data 右侧分屏后恢复原车旅程数据。重新开启时保留左侧焦点，五项读数自动恢复。已在一台实车上验证这两个切换动作。
+- 安装器为 `B0909-500-0920E Build 84` 自动选择 MOST ID 17，其他或未知版本使用 ID 0。若 17 已被其他插件占用，则停止安装。
+- 将 `copie_scr.sh` 和整个 `SDATA/` 放在 FAT32 U 盘根目录。安装器最多查找三次，运行记录追加到 `SD114.TXT`。校验工具缺失或自检失败时停止更新。可从 v1.1.3 直接升级，保留自定义标定和显示设置。
+- Turning Sport Data off restores the trip computer. Turning it back on restores the five readings without opening the chooser or moving focus. An in-car test confirmed both transitions on one CIC.
+- The installer selects MOST ID 17 for `B0909-500-0920E Build 84` and ID 0 for other or unknown builds. It stops if another plugin already occupies ID 17 on the affected build.
+- Extract `copie_scr.sh` and `SDATA/` together to the FAT32 USB root. The installer looks for the package up to three times and appends each run to `SD114.TXT`. A missing or failed verification helper stops the update. Upgrades from v1.1.3 keep custom calibration and display settings.
+
+## v1.1.3 (2026-12-24) — Live readings / 实时读数
+
+- [#2](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/issues/2) 去掉油温、引擎转速和车速后的行程峰值，快照不再记录峰值。保留水温旁的「冷车」「暖机」「就绪」「高温！」状态、实时车速和续航里程。
+- Removed the trip peak suffixes from oil temperature, RPM and speed, and removed peak tracking from snapshots. The coolant status (including **Ready**), live speed and remaining range stay visible when available.
+- 可直接覆盖 v1.1.2，保留原有标定、后台采集和显示设置。Install over v1.1.2 to preserve custom calibration, polling and display preferences.
+
+## v1.1.2 (2026-12-24) — Background polling / 后台数据采集
+
+- [#8](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/issues/8) 新增「后台数据采集」开关，默认开启。关闭后只在 Sport Data 页面内采集，退出释放诊断连接。开关状态保存在车机上。
+- 保留 v1.1.1 的分屏修复。后台按批次让出连接。顶栏和分屏同时关闭时，退出页面会停止采集。已完成模拟测试，F10 535d 实车兼容性待确认。
+- Added **Background polling** below Language. Choose **Off** to connect only while viewing Sport Data and release the session on exit. The preference persists across restarts.
+- **On** remains the default. Background batches leave brief gaps for other clients. With both displays disabled the session closes on exit in either mode. Includes the v1.1.1 splitscreen fix. Tested in simulation, pending F10 535d verification.
+
 ## v1.1.1 (2026-12-23) — Splitscreen focus and trip display / 分屏焦点与旅程电脑恢复
 
 - **热修 1** 修复了选中 Sport Data 并退回左侧后右侧仍显示旅程电脑的问题。现在会检查选择菜单的父控件是否可见。已安装早期 v1.1.1 的车主请重新下载安装包并直接覆盖，无需卸载。待实车验证。

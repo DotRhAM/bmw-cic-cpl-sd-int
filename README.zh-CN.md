@@ -5,6 +5,8 @@
 面向 BMW CIC HIGH 的社区非商业整合包：通过同一个 U 盘安装，提供带简体中文界面的 Apple CarPlay（支持与原厂 CIC 分屏同时显示）以及 BMW CIC Sport Data 只读数据页面。
 
 > 社区项目，与 BMW、Apple 无关联，也未获其认可或支持。使用风险自担。
+>
+> **源码状态（2026-12-25）：** `main` 已同步上游 BMW CIC Sport Data **v1.1.6**。GitHub 最新发布仍是 **2026.12.24**；本次源码同步尚未发布，也尚未重新实车验证。
 
 ## 实车展示
 
@@ -19,7 +21,7 @@
 ## 兼容性
 
 - 仅适用于 **BMW CIC HIGH** 车机（不适用于 CIC MID、NBT、EVO）。
-- 实车验证：2012 F30 320i，HmiMain `B1203-490-1215A` Build 105（2026-12-24）。其它 CIC HIGH 配置没有验证。
+- 实车验证：2012 F30 320i，HmiMain `B1203-490-1215A` Build 105（2026-12-24）。其它 CIC HIGH 配置没有验证。2026-12-25 的 Sport Data v1.1.6 源码同步尚未再次实车验证。
 - 需要在 `HU_CIC`（3000 HMI）里设置 `REMOTE_HMI = aktiv`、`SVS = aktiv`；先记录原值。`MIC_OVER_MOST` 保持原车值。
 - CarPlay 需要合法的 MFi 身份。公开安装包**不含 MFI**，请使用你自己合法取得的 `certificate.p7b` 和 `identity.pk8`。
 
@@ -27,7 +29,8 @@
 
 - CarPlay 简体中文界面（CIC 语言为简体中文时显示）。
 - CarPlay 与 CIC 原厂分屏同时显示：CarPlay 在左，原厂分屏窗在右。分屏窗可选择 Sport Data。
-- BMW CIC Sport Data：水温、油温、转速、电压、油量等只读数据（具体可用项目以车型配置为准）。
+- BMW CIC Sport Data：水温、油温、转速、电压、剩余油量等只读数据，可读取时也支持车速（具体可用项目以车型配置为准）。
+- 最新的 v1.1.6 核心：背景采集默认开启，可在 Sport Data 页面切换；新增车型配置，并更新原厂分屏的焦点处理。
 - 一个安装包完成 CarPlay 与 Sport Data 的安装／更新。
 
 ## 安装前准备
@@ -39,7 +42,7 @@
 
 ## 安装
 
-1. 从本仓库 Release 下载 `bmw-cic-cpl-sd-int-2026.12.24.zip`（无 MFI），可用 `SHA256SUMS.txt` 校验。
+1. 从本仓库 Release 下载最新的 `bmw-cic-cpl-sd-int-*.zip`（无 MFI），可用 `SHA256SUMS.txt` 校验。
 2. 把 U 盘插入手套箱 USB，等待安装界面出现。
 3. 首次安装选 **Install CarPlay**；已有旧版时选 **Update CarPlay**。用 iDrive 旋钮选择并确认。
 4. 等待进度：**CARPLAY** 0–50，然后 **SPORT DATA** 50–100。中途不要拔 U 盘。
@@ -52,13 +55,14 @@
 ### 分屏与 Sport Data
 
 - 在 CarPlay 画面按 iDrive 的 **OPTION** 键，打开原厂 **分屏显示 / Split screen**。
-- 右栏内容选择 **Sport Data**（插件会把原来的 On-board computer 项改名并接入 Sport Data）。
-- 旋钮向右推进入右侧分屏，向左推回到 CarPlay。
+- 要在右栏显示 Sport Data，请选择原厂分屏内容菜单里的 **Sport Data**。启用 Sport Data 的右侧分屏后，菜单里原来的旅程电脑项会改名为 **Sport Data**；右侧窗格标题仍由原厂显示为 **旅程电脑**。关闭后菜单项恢复原状。
+- 菜单里仍显示旅程电脑就直接选它，显示 Sport Data 就选 Sport Data。旋钮向右推进入右侧分屏，向左推回到 CarPlay。
 - 也可以直接从 iDrive 常规页面的 Sport Data 页面查看数据。
 
 ### 常用设置
 
 - **Auto-open**：默认开启。需要开关时，插入本 U 盘，在安装界面选 **Config**。
+- **背景采集（Background polling）**：默认开启，为顶栏和分屏刷新数据；在 Sport Data 页面设为关闭后，只在查看该页面时采集，也可为其它诊断软件释放诊断连接。
 - **分屏宽度**：默认 840；可把 U 盘 `CPLSET/split_width.txt` 改为 `760` 或 `800`，再插入 U 盘选择 **Update CarPlay** 生效。
 - **更新版本**：下载新 release，清空 U 盘后解压新包（保留你自己的 MFi），再选 **Update CarPlay**。
 - **卸载 CarPlay**：插入 U 盘，在安装界面选 **Uninstall CarPlay**（CIC 会重启）。

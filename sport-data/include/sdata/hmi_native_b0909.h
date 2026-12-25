@@ -50,6 +50,8 @@ enum {
 void sdata_native_init(void *plugin_app, sdata_native_log_fn log_cb);
 void sdata_native_set_profile_path(const char *path);
 void sdata_native_set_lang(int lang);
+/* Positive while iDrive owns the right pane or its content picker. */
+int  sdata_native_split_busy(void);
 int  sdata_native_get_status(void);
 const char *sdata_native_status_str(void);
 const char *sdata_native_get_profile_name(void);
@@ -58,8 +60,9 @@ void sdata_native_publish(const char *top_slot_utf8,
                           int split_enabled,
                           char col1[5][32],
                           char col2[5][16]);
-void sdata_native_request_split_selector(int open);
 void sdata_native_publish_split_title(const char *title_utf8);
+/* B1003 Build 51 supports only the RHMI page, even with a locally generated profile. */
+int  sdata_native_b1003_main_only(const uint32_t *syms, uint32_t comm_adapter);
 int  sdata_native_decode_cds_speed(int spd_valid, uint16_t raw_spd, int32_t *out_kmh);
 int  sdata_native_decode_cds_raw(int temp_valid, uint8_t raw_wt, uint8_t raw_oil,
                                  int rpm_valid, uint16_t raw_rpm,
@@ -71,7 +74,7 @@ int  sdata_native_read_cds(sdata_native_cds_sample_t *out);
 void sdata_native_shutdown(void);
 
 #ifdef SDATA_HOST_TEST
-int sdata_native_host_take_selector(void);
+void sdata_native_host_set_split_busy(int busy);
 void sdata_native_get_published(char *top_out, unsigned top_cap,
                                 int *split_en_out,
                                 char col1_out[5][32],

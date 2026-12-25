@@ -1,4 +1,4 @@
-bmw-cic-cpl-sd-int 2026.12.24 — verification summary (updated after release install, 2026-12-24)
+bmw-cic-cpl-sd-int — verification summary (2026.12.24 release; 2026-12-25 v1.1.6 sync unreleased)
 ==============================================================================================
 
 Post-release update (2026-12-24):
@@ -53,3 +53,46 @@ Rebuilt installer menu (INSTMENU/instmenu):
 
 Checksums of other files are in SHA256SUMS.txt in the release directory. License files are in the
 repository LICENSES/ and in the ZIP LICENSES/ directory. Source is at https://github.com/DotRhAM/bmw-cic-cpl-sd-int .
+
+
+==============================================================================================
+2026-12-25 — unreleased Sport Data v1.1.6 source sync (main branch only; no new tag or GitHub Release)
+==============================================================================================
+Upstream source: wangshihao0726-lang/bmw-cic-sport-data commit 9053c7dbff2214cb8393d3161e8ac55fad164925 (v1.1.6).
+Base integration: 2026.12.24. CarPlay runtime is unchanged. VERSION is now 2026.12.25 and
+INSTMENU/instmenu was rebuilt from the same source with only the version digit changed
+(101,228 B, SHA-256 73e4363c7b7a32e59b54dd5f66ffedce35e57fec0280300d407fe235629c81e5;
+compared with the 2026.12.24-tested binary: exactly one byte differs, decimal offset 74803, 4 -> 5).
+This is an unreleased local package; it has NOT been installed or re-tested in a car.
+
+Integration-specific corrections/adaptations:
+- Kept the +1000 XML ID renumbering for CarPlay coexistence. HINT model was fixed 566 -> 1566
+  (SDPlugin.xml, sd_core_abi.h, install-package validator, AI_GUIDE.md) so the contiguous
+  SD_MODEL_OPT_OFF..SD_MODEL_OPT_HINT row range works in publish_model. 49 unique Sport Data IDs,
+  no overlap with CPPlugin.xml (120 IDs) or AAPlugin.xml (31 IDs); validator PASS.
+- Host tests only: model text arrays enlarged 640 -> 2048 slots (SD_TEST_MODEL_SLOTS) so the
+  renumbered IDs 1560..1566 are stored/read; PT_GNU_STACK negative test updated for the official
+  QNX ld exception. These are integration test fixes, not runtime changes.
+- Official GCC 3.3.5 build: only the sd_core translation units also compile with -Os to stay under
+  the unchanged 128 KiB verifier budget (O2: 139,324 B; final Os: 117,000 B). No limit raised.
+- Host tests ran on Linux/GCC15 in a copy with -D_DEFAULT_SOURCE (glibc usleep declaration) added to
+  host CFLAGS; the repo build flags themselves are unchanged.
+
+QNX SH4 build: BUILD_RC=0; six Sport Data ELF profile checks PASS; XML validator PASS (49 unique IDs).
+  out/build/sh4_sd_shim/SDPlugin.so            17,104 B  b3fef2214e0a1db45a4ca750e28a38e98343fea5423f75fab130919fb7ecdf7b
+  out/build/sh4_sd_core/libsportdata_core.so  117,000 B  96d89164bc68f81066ae6ed410a6fe4ba88b36f9411c259137053bfd433902f3
+  out/build/sh4_exec/sdata_helper               3,764 B  6b6bb6584f6645f6d520fbe659a830ec0b65027805ed904694e32e4c6573096c
+  out/BMW-CIC-SportData-Install.zip           102,179 B  e25915b8c318260dcb55a9a9e324df11eb528bd736a5631bc405dfade88eadbd
+  out/BMW-CIC-SportData-Uninstall.zip           9,675 B  4921f70d349f702b2d4812e249f901ab7a6c361b6926959c58fd04ad06aaa9a5
+(Use these post-HINT-fix outputs only; pre-fix hashes are obsolete.)
+
+Linux host tests (temp copy): core unit tests PASS; native split simulations B0909/B1009/B1203/
+B1203_B105 PASS; E2E MOIP 1.2 and B0909 GMTP V1 PASS; test_polling 40 tests OK;
+test_tools 37 tests OK (19 skipped in this environment); HOST_BUILD_RC=0.
+
+The new local archive is bmw-cic-cpl-sd-int-2026.12.25-unreleased.zip. Its own SHA-256 and
+byte size are recorded in the sibling SHA256SUMS.txt outside the archive (an archive cannot
+include its own digest). It contains the updated SDATA/, SDATA-README.txt, OPTIONAL_HMI_PROFILES/,
+docs/images plus docs/upstream-bmw-cic-mmi-README.md, updated README/CHANGELOG/BUILDING/CREDITS/
+LICENSE/verification, VERSION 2026.12.25, and the version-bumped INSTMENU/instmenu.
+Latest published GitHub Release remains 2026.12.24.

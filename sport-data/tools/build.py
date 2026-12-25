@@ -102,6 +102,8 @@ def build_and_test_host():
         "-pthread", "-o", str(test_core_bin),
     ], label="编译宿主机单元测试 test_core")
     run([str(test_core_bin)], label="运行宿主机单元测试 test_core")
+    run([sys.executable, ROOT / "tests/test_native_split.py"], env={**os.environ, "CC": cc},
+        label="回放四种固件的分屏菜单、焦点切换和旅程数据刷新")
 
     # 2. 只读探针工具 moip_probe（含 -DSDATA_NO_THREADS 编译验证）
     probe_bin = BUILD_HOST / "moip_probe"
@@ -149,6 +151,8 @@ def build_and_test_host():
     run([sys.executable, str(ROOT / "tests/test_e2e_moip.py"),
          str(probe_nt_bin), str(mod_test_bin), str(sd_test_bin)],
         label="运行端到端 MOIP / GMTP 仿真集成测试")
+    run([sys.executable, str(ROOT / "tests/test_polling.py")],
+        label="验证后台采集开关、页面退出和诊断连接释放")
     # 4b. 编译宿主机辅助工具 sdata_helper（dry-run sysreboot，供 test_tools.py 仿真调用）
     helper_host_bin = BUILD_HOST / "sdata_helper"
     run([cc] + cflags + [str(ROOT / "tools/sdata_helper.c"), "-o", str(helper_host_bin)],
@@ -301,7 +305,12 @@ def build_and_verify_sh4(qnx_root_arg: str = None):
     # 编译原生 HmiMain 硬盘核心引擎 libsportdata_core.so (mtp03 原生直连 + 主线程顶栏/分屏桥接)
     sd_core_dir = OUT / "build" / "sh4_sd_core"
     (sd_core_dir / "asm").mkdir(parents=True, exist_ok=True)
-    sd_core_cflags = cflags + ["-D__QNXNTO__"]
+    # Keep the disk core under the existing SH-4 limit as ECU maps grow.
+    # The version script exports sd_core_bind. Drop unreachable probe/CFW helpers.
+    # Integration build 2026-12-25: official QNX 6.3.0 SP3 GCC 3.3.5 output is
+    # 139,324 B with -O2, exceeding the 128 KiB sd_core gate; -Os brings it to
+    # 117,000 B (after the HINT model-ID correction). This affects only the core library code size, not the ABI.
+    sd_core_cflags = cflags + ["-D__QNXNTO__", "-ffunction-sections", "-fdata-sections", "-Os"]
     sd_core_units = CORE_SRCS + ["src/core/hmi_native_b0909.c", "src/plat/plat_qnx_sh4.c", "src/plugin/sd_core_main.c"]
     sd_core_objs = []
     for rel in sd_core_units:
@@ -315,9 +324,9 @@ def build_and_verify_sh4(qnx_root_arg: str = None):
     out_sd_core = sd_core_dir / "libsportdata_core.so"
     run([
         tc["ld"], "-EL", "-m", "shlelf_nto", "-shared", "-e", "0",
-        "-z", "defs", "-z", "now", "-z", "noexecstack", "-z", "noexecstack", "-z", "text",
-        "-Bsymbolic", 
-        "-soname", "libsportdata_core.so",
+        "-z", "defs", "-z", "now", "-z", "noexecstack", "-z", "text",
+        "-Bsymbolic",
+        "--gc-sections", "-soname", "libsportdata_core.so",
         f"--version-script={ROOT / 'src/plugin/sd_core_exports.map'}",
         "-o", str(out_sd_core),
     ] + [str(o) for o in sd_core_objs] + [str(s) for s in stub_libs],

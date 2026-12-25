@@ -14,21 +14,23 @@
 Native, strictly read-only live telemetry plugin for **BMW CIC HIGH** head units (**SH-4 little-endian, QNX 6.3.2**). Displays 5 metrics (**Coolant Temp °C, Oil Temp °C, RPM, Battery Voltage V, Remaining Fuel L + OEM `vehicle.tankrange` km**) in:
 - Main RHMI page (`Vehicle Information → Sport Data`, works across **all CIC firmware C08–C1A**)
 - Status bar clock-adjacent slot (6-way selector: Off/WT/OIL/RPM/VOLT/FUEL, flicker-free)
-- Right splitscreen (`cmdId=12` renamed to `Sport Data` when enabled). v1.1.1 gates the overlay on the four checked layouts in `split_layout()`. A custom INI alone cannot enable it. Test right focus, OFF redraw and manual ON selection in the car.
+- Right splitscreen uses the trip pane (`cmdId=12`) on the four checked layouts in `split_layout()`. A custom INI alone cannot enable the overlay. iDrive owns navigation, selection and the **Trip computer** heading.
+  - In v1.1.6, change only the **Trip computer** entry in the visible, unlocked content picker to **Sport Data** while the overlay is on. Keep the command ID and selection intact. When switched off, restore trip readings and the original menu label on the next visit.
+  - RightFocus Test3 passed an in-car check. Repeat it on the merged v1.1.6 build. Move right and back left, select **Sport Data** and return left, then disable the overlay and repeat from the main menu. Check hidden and recreated lists, the unchanged heading and the factory trip redraw.
 
 ### Production Two-Layer Architecture (Default Install Path)
 
 ```text
 HmiMain (SH-4 QNX 6.3.2)
  ├── /mnt/EFS_RO/Hmi/data/ro/Plugins/SDP/        (NOR Flash, ultra-thin shim; 3-letter dir for C1A)
- │     ├── SDPlugin.so          (14,096 B; hard limit <= 24,576 B; exports ONLY pluginAppInfo)
- │     ├── SDPlugin.manifest    (connector <id>0</id>, matches CPL/AAP coexistence on C0D..C1A)
+ │     ├── SDPlugin.so          (~14.4 KiB; hard limit <= 24,576 B; exports ONLY pluginAppInfo)
+ │     ├── SDPlugin.manifest    (17 on 0920E Build 84, 124 on 0947B Build 51, otherwise 0)
  │     └── SDPlugin.xml         (pure ASCII RHMI UI tree)
  └── /mnt/hbdebug/sdata/                         (Internal HDD, core engine & persistent state)
-       ├── libsportdata_core.so (~117 KB; exports ONLY sd_core_bind; dlopen'd by shim)
+       ├── libsportdata_core.so (~120 KiB; exports ONLY sd_core_bind; dlopen'd by shim)
        ├── pid_map.ini          (optional user ECU PID rules; commented => builtin autoprobe)
        ├── hmi_profile.ini      (optional firmware profile for status bar / splitscreen)
-       ├── lang.cfg / top_bar.cfg / split_bar.cfg
+       ├── lang.cfg / top_bar.cfg / split_bar.cfg / poll_bg.cfg
        ├── native_try.lock      (65s boot-guard fuse; delete to reset after GUARD_TRIPPED)
        ├── nobar.off / nosplit.off (optional manual disable flags)
        └── sdata.log / shim.log / probe_hits.txt / snapshot.txt
@@ -80,7 +82,7 @@ HmiMain (SH-4 QNX 6.3.2)
 1. **Zero libgcc helpers**: Never emit non-power-of-two integer `/` or `%` (always use `sdata_udiv32` / `sdata_sdiv32` / `sdata_umod32`). Never emit large struct value assignments that lower to `__movmem*` (use `memcpy`). Forbidden prefixes: `__udivsi3`, `__sdivsi3`, `__umodsi3`, `__modsi3`, `__stack_chk`, `__movmem`, `__ashl`, `__ashr`, `__lshr`.
 2. **Strict libc allowlist**: Never import `fcntl`, `__get_errno_ptr`, `errno`, `ioctl`, `printf`, `snprintf`, `fprintf`, `stdout`, `stderr`, `_Files`.
 3. **ELF layout**: `ELF32`, little-endian, `EM_SH (42)`, SysV `.hash` (**no `.gnu.hash`**), no `.ctors`/`.dtors`/`.init_array`/`.fini_array`, no `DT_TEXTREL`/`DF_TEXTREL`, non-executable `PT_GNU_STACK`, exact `DT_SONAME`, exact `DT_NEEDED`, exact single export per `.so`.
-4. **Size ceiling**: `SDPlugin.so <= 24,576 B` (currently `14,096 B`).
+4. **Size ceiling**: `SDPlugin.so <= 24,576 B` (currently `~14.4 KiB`).
 5. **Small QNX thread stack**: Place large frame/text buffers in static globals or persistent structs (e.g. `sdata_moip_t.rx`, `frame_buf`, `ev_tmp`, `g_snap_buf`), **never** as large stack locals.
 
 ### C. HMI Main-Thread Safety, Boot-Guard & CarPlay Coexistence (`src/core/hmi_native_b0909.c`)
@@ -103,16 +105,23 @@ HmiMain (SH-4 QNX 6.3.2)
 ### `include/sdata/sd_core_abi.h` (ABI v2)
 - **Pages**: `50` (Main), `70` (Top-Bar 6-way radio submenu)
 - **Events**: `506` (open main), `507` (open top menu)
-- **Actions**: `572` toggle lang, `573` toggle splitscreen, `574` open top menu, `575..580` top slot (`OFF / WT / OIL / RPM / VOLT / FUEL`)
-- **Models**: `590..594` (5 telemetry lines), `595..597` (3 buttons), `560..565` (6 radio options), `566` (submenu hint)
+- **Actions**: `572` toggle lang, `573` toggle splitscreen, `574` open top menu, `575..580` top slot (`OFF / WT / OIL / RPM / VOLT / FUEL`), `581` toggle background polling
+- **Models**: `590..594` (5 telemetry lines), `595..598` (4 buttons), `1560..1565` (6 radio options), `1566` (submenu hint)
 - **RHMI OEM Data**: `531` (`vehicle.tankrange`), `532` (`mileage`). **`vehicle.speed` was permanently removed in v7.**
+
+### Diagnostic session lifetime (v1.1.2)
+
+- Main button `68` uses action `581` and model `598`. The default for a missing `poll_bg.cfg` is `1` (background enabled). A saved `0` limits diagnostics to the main screen or its top-bar submenu. The previous display and language settings survive an upgrade.
+- The shim decodes RHMI event 1 for states 50 and 70. Activation, cached data and control selection cannot establish page focus. With no page and no enabled background display, the worker closes the current session and suppresses retries, including the HSFZ fallback.
+- With a background display enabled, the worker yields after a full round once the connected batch reaches five seconds. It waits about two seconds before registering again. A new foreground visit interrupts the gap. This is best-effort sharing. Use foreground-only mode when another client needs uninterrupted access.
+- Run `python3 tools/build.py --host` to exercise the state handlers and diagnostic server tests, including `tests/test_polling.py`.
 
 ### Dual-Mode Bus Transport & Real-Car Lessons Learned
 - Primary: QNX native channel `/dev/name/local/mtp03-out` (RX) & `mtp03-in` (TX), **GMTP v1** (`04DB`/`0BDB` device IDs + heartbeat auto-reply).
 - Fallback: TCP `127.0.0.1:10200` (**MOIP 1.2**).
 - **Pitfall 1 — Cold-boot race**: On real E92 B0909 hardware, `SDPlugin.so` starts at ~16.7s after power-on, whereas `CicHighAsnSecond` creates `mtp03-out` at ~34–42s. **Never permanently clear `qnx_allowed` on early open failure**; `sd_core_main.c` keeps `qnx_allowed` sticky and retries both modes each cycle (backoff capped at 3s before first connect).
 - **Pitfall 2 — Transient MOST `EV_ERROR` isolation**: A single MOST FBlock error (`OpType 0x0F/0x09`) returns `-2` from `sdata_moip_recv()` and `3` from `sdata_diag_query()`. **Do NOT tear down the session on `3`**; only `-1` (transport failure) triggers reconnect.
-- **Pitfall 3 — Late CIC C1A (`M11432B`) plugin loading**: C1A's plugin scanner truncates folder names to 4 bytes (3 chars + NUL) and expects connector `<id>0</id>` (shared cleanly with `CPL`/`AAP`). Always deploy to **`Plugins/SDP/`** (not 5-letter `Plugins/SDATA/`) with `<id>0</id>`, and keep the `dlopen("libecpp-ne.so.4")` fallback for `_Znwj` in `sd_plugin_shim.c`.
+- **MOST connector selection.** Keep the three-letter `Plugins/SDP/` directory. Use ID 17 for `B0909-500-0920E Build 84` and ID 124 for `B1003-500-0947B Build 51`. Where no HMI build is readable, require the exact L6Version and hbdata pair from `tools/make_install_usb.py`. All other builds use ID 0. Stop on a conflicting manifest or an unconfirmed existing 124. The only known coexistence exception for 124 is the stock A4AApp path. The 12-symbol Build 51 fingerprint blocks native hooks before an external profile or startup guard can take effect. Preserve `dlopen("libecpp-ne.so.4")` for `_Znwj` in `sd_plugin_shim.c`.
 - **Pitfall 4 — GMTP v1 (`mtp03`) control-channel flag `b[11]`**: Offline disassembly of `CicHighAsnSecond` `CGEventDeserializer` (identical across F18, F02, and B1009) proved that `b[11]=0x00` maps to `transType=0x10` (AsyncMost/MHP), causing remote F-series ZGW (`01 03`) to bounce back a 12-byte empty frame. `sdata_moip_send()` must set `pkt[11]=0x01u` (`transType=0x00`, standard MOST Control Channel/AMS) strictly when `m->proto_gmtp` is true, while keeping TCP `10200` MOIP 1.2 and `sdata_moip_build_request()` default `out[11]=0x00u` unchanged.
 - **F-series multi-tester UDS telemetry (`src/core/moip_ro.c`, `src/plugin/sd_core_main.c`)**: Parses and logs the full `registry 06:` table, probes `F7 -> FA -> F4 -> registered addresses`, locks onto the reachable route, always issues one read-only `22 F1 50` on non-default F-series tester routes (even when `1A 80` already returned a vendor) to activate the matching profile, supports generalized `22 40 00` lengths, and uses allowlisted read-only dynamic RAM block `2C 03 F3 03 -> 2C 01 F3 03 44 02 01 02 -> 22 F3 03` for oil temp (single-step NRC 31 does not break the session).
 
@@ -165,9 +174,15 @@ HmiMain (SH-4 QNX 6.3.2)
 | `MOIP reg06 dev:` | Registry 0x06 device addresses discovered during F-series multi-tester autoprobe. |
 | `MOIP raw[...]` | One-shot raw diagnostic frame dump for root-causing ZGW / GMTP protocol mismatches. |
 | `DME UDS F150` | F-series read-only `22 F1 50` ECU identification result used to select MSV90/MEVD17/MSD87 rules. |
+| `Fallback to TCP MOIP 1.2` | The native tester registered but engine and gateway probes stayed silent. TCP answered. Recheck engine identification before reporting support. |
+| `DDE7 UDS matched` | A recognized F-series `22 F1 50` index selects standard measurements without KWP blocks or gasoline offsets. |
+| `DDE7 KWP matched` | An E-series Bosch `1A 80` variant and diagnostic index matched. Check `2C1018810547` and `2C100458`. |
+| `N62_TUE2 matched` | A 31-byte DME identity matched. Expect a 55-byte `624000` reply with coolant and RPM only. |
+| `M57 DDE606 matched` | The stock map matched both hardware fields on the E61 525d. Check fresh `2C10` replies in `probe_hits.txt`. The paired request reads RPM then coolant. Each can fall back independently. Active user rules override automatic selection. |
 | `REVIVE` / `revive_count` | Autoprobe cleared dead candidates after 15s cooldown and resumed probing. |
 | `mtp03` open fails early then succeeds | Normal B0909 cold-boot timing (34–42s until `CicHighAsnSecond` publishes channel). |
-| `SDATA_INSTALL.log` missing `OK` / no `DONE` | Check FAT32 formatting, root folder nesting, glovebox USB port, or NOR space. |
+| No new `SD116.TXT` entry | Check that the drive is writable, formatted as FAT32, and connected to the glovebox USB port with `copie_scr.sh` and `SDATA/` at the root. |
+| `FAIL_LAYOUT` / `FAIL_HELPER` | Check for mixed USB versions or a missing installer. If the verification helper fails, installation stops before changing the plugin. Save `SD116.TXT`, `DONE` and `SDATA_INSTALL.log` if present. |
 
 ---
 

@@ -5,6 +5,8 @@
 A community, non-commercial package for BMW CIC HIGH head units. One USB install adds Apple CarPlay with a Simplified Chinese UI and native CIC split-screen support, plus the BMW CIC Sport Data readout page.
 
 > Community project. Not affiliated with, endorsed by, or supported by BMW or Apple. Use at your own risk.
+>
+> **Source status (2026-12-25):** `main` is synced with upstream BMW CIC Sport Data **v1.1.6**. The latest published Release is still **2026.12.24**; this source sync has not been released or car-tested yet.
 
 ## Gallery
 
@@ -19,7 +21,7 @@ A community, non-commercial package for BMW CIC HIGH head units. One USB install
 ## Compatibility
 
 - **BMW CIC HIGH only** (not CIC MID, NBT or EVO).
-- Verified on a 2012 F30 320i, HmiMain `B1203-490-1215A` Build 105 (2026-12-24). Other CIC HIGH configurations have not been verified.
+- Verified on a 2012 F30 320i, HmiMain `B1203-490-1215A` Build 105 (2026-12-24). Other CIC HIGH configurations have not been verified. The 2026-12-25 Sport Data v1.1.6 source sync has not yet been re-verified in a car.
 - Set `REMOTE_HMI = aktiv` and `SVS = aktiv` in `HU_CIC` (3000 HMI), and record the original values first. Leave `MIC_OVER_MOST` unchanged.
 - CarPlay requires a legally obtained MFi identity. The public package contains **no MFI**; use your own `certificate.p7b` and `identity.pk8`.
 
@@ -27,7 +29,8 @@ A community, non-commercial package for BMW CIC HIGH head units. One USB install
 
 - Simplified Chinese CarPlay interface when the CIC language is Simplified Chinese.
 - CarPlay together with the CIC's native split screen: CarPlay on the left, the native split-screen pane on the right. The right pane can show Sport Data.
-- BMW CIC Sport Data: read-only coolant temperature, oil temperature, RPM, voltage and fuel data (available items depend on the vehicle and profile).
+- BMW CIC Sport Data: read-only coolant temperature, oil temperature, RPM, voltage and fuel data, plus vehicle speed where available (available items depend on the vehicle and profile).
+- Latest v1.1.6 core: background polling is on by default and can be toggled on the Sport Data page; expanded vehicle profiles and updated native split-screen focus handling.
 - One package installs or updates both CarPlay and Sport Data.
 
 ## Before you install
@@ -39,7 +42,7 @@ A community, non-commercial package for BMW CIC HIGH head units. One USB install
 
 ## Installation
 
-1. Download `bmw-cic-cpl-sd-int-2026.12.24.zip` (no MFI) from this repository's Releases page; verify it with `SHA256SUMS.txt` if desired.
+1. Download the latest `bmw-cic-cpl-sd-int-*.zip` (no MFI) from this repository's Releases page; verify it with `SHA256SUMS.txt` if desired.
 2. Insert the USB into the glove-box USB port and wait for the installer screen.
 3. Choose **Install CarPlay** for a first install, or **Update CarPlay** if you already have an older version. Select and confirm with the iDrive controller.
 4. Wait for the progress bar: **CARPLAY** 0–50, then **SPORT DATA** 50–100. Do not remove the USB drive in the middle.
@@ -52,13 +55,14 @@ Auto-open is enabled after installation; on a cold start the car connects to Car
 ### Split screen and Sport Data
 
 - While CarPlay is on screen, press the iDrive **OPTION** button and open the native **Split screen** setting.
-- For the right-hand pane select **Sport Data**; the plugin renames the original On-board-computer item and hooks Sport Data into it.
-- Tilt the controller right to enter the split pane, and left to return to CarPlay.
+- To show Sport Data, select **Sport Data** in the native split-screen content menu. When Sport Data's right pane is active, the original On-board-computer menu entry is renamed **Sport Data**; the pane heading remains the stock **On-board computer**. Disabling the overlay restores the original entry.
+- If the menu still shows **On-board computer**, select it; if it shows **Sport Data**, choose that. Tilt the controller right to enter the split pane, and left to return to CarPlay.
 - Sport Data is also available from its normal iDrive page.
 
 ### Common settings
 
 - **Auto-open:** on by default. To toggle it, insert this USB stick and choose **Config** on the installer screen.
+- **Background polling:** on by default; it refreshes the top bar and split screen. Turn it off on the Sport Data page to poll only while viewing that page or to release the diagnostic connection for another app.
 - **Split-screen width:** default 840. Change `CPLSET/split_width.txt` on the USB to `760` or `800`, then insert the USB and choose **Update CarPlay** to apply it.
 - **Update:** download a newer release, clear the USB, extract the new package (keep your own MFi files), then choose **Update CarPlay**.
 - **Uninstall CarPlay:** insert the USB and choose **Uninstall CarPlay** on the installer screen; the CIC restarts.

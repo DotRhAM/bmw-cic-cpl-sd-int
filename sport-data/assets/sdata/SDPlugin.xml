@@ -14,6 +14,7 @@
       <raAction id="578" />
       <raAction id="579" />
       <raAction id="580" />
+      <raAction id="581" />
     </actions>
     <models>
       <raDataModel id="590" />
@@ -24,13 +25,14 @@
       <raDataModel id="595" />
       <raDataModel id="596" />
       <raDataModel id="597" />
+      <raDataModel id="598" />
       <raDataModel id="1560" />
       <raDataModel id="1561" />
       <raDataModel id="1562" />
       <raDataModel id="1563" />
       <raDataModel id="1564" />
       <raDataModel id="1565" />
-      <raDataModel id="566" />
+      <raDataModel id="1566" />
       <raDataRequestModel id="531" modelType="vehicle.tankrange" />
     </models>
     <hmiStates>
@@ -44,6 +46,7 @@
           <button id="65" action="574" text="Top Bar" model="595" />
           <button id="66" action="573" text="Splitscreen" model="596" />
           <button id="67" action="572" text="Language" model="597" />
+          <button id="68" action="581" text="Background polling" model="598" />
         </components>
       </hmiState>
       <hmiState id="1070" text="Top Bar">
@@ -54,7 +57,7 @@
           <button id="1074" action="578" text="RPM" model="1563" />
           <button id="1075" action="579" text="Voltage" model="1564" />
           <button id="76" action="580" text="Fuel" model="1565" />
-          <label id="77" text="" model="566" />
+          <label id="77" text="" model="1566" />
         </components>
       </hmiState>
     </hmiStates>

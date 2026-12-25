@@ -32,29 +32,6 @@ void sdata_telemetry_set_num(sdata_telemetry_t *t, unsigned ch, int32_t value,
     t->ch[ch].value = value;
     t->ch[ch].updated_ms = now_ms;
     if (t->ch[ch].updates < 99999999u) ++t->ch[ch].updates;
-
-    /* 维护本次通电行程峰值（仅接受合理物理范围，超时撤回绝不清零） */
-    if (ch == SDATA_CH_WT && value >= -40 && value <= 150) {
-        if (!t->peak_wt_valid || value > t->peak_wt) {
-            t->peak_wt_valid = 1;
-            t->peak_wt = value;
-        }
-    } else if (ch == SDATA_CH_OIL && value >= -40 && value <= 180) {
-        if (!t->peak_oil_valid || value > t->peak_oil) {
-            t->peak_oil_valid = 1;
-            t->peak_oil = value;
-        }
-    } else if (ch == SDATA_CH_RPM && value >= 0 && value <= 9000) {
-        if (!t->peak_rpm_valid || value > t->peak_rpm) {
-            t->peak_rpm_valid = 1;
-            t->peak_rpm = value;
-        }
-    } else if (ch == SDATA_CH_SPD && value >= 0 && value <= 320) {
-        if (!t->peak_spd_valid || value > t->peak_spd) {
-            t->peak_spd_valid = 1;
-            t->peak_spd = value;
-        }
-    }
 }
 
 void sdata_telemetry_set_gear(sdata_telemetry_t *t, const char *gear,
@@ -146,6 +123,35 @@ static void decode_bmw_gear(uint8_t code, char out[8])
     }
 }
 
+/* DDE606, D60M57/D62M57 measurement definitions. Signed rounding uses
+ * millionths for temperatures. No floating point or 64-bit divide on SH-4. */
+static int decode_dde606_word(const sdata_pid_rule_t *rule, uint32_t raw, int32_t *out)
+{
+    int32_t micro;
+    if (raw == 0xffffu) return 0;
+    switch (rule->channel) {
+    case SDATA_CH_WT:
+    case SDATA_CH_OIL:
+        if (rule->channel == SDATA_CH_WT && rule->req[3] == 0x05u) {
+            if (raw >= 0xffu) return 0;
+            micro = (int32_t)raw * 1000244 - 41083355;  /* CTSCD_tClntLin */
+        } else {
+            micro = (int32_t)raw * 16787 - 50138440;    /* ITKUM / ITOEL */
+        }
+        *out = sdata_sdiv32(micro + (micro < 0 ? -500000 : 500000), 1000000);
+        return 1;
+    case SDATA_CH_RPM:
+        /* 0.125002 rpm per count, reduced by two to fit uint32_t. */
+        *out = (int32_t)sdata_udiv32(raw * 62501u + 250000u, 500000u);
+        return 1;
+    case SDATA_CH_SPD:
+        *out = (int32_t)sdata_udiv32(raw * 3815u + 500000u, 1000000u);
+        return 1;
+    default:
+        return 0;
+    }
+}
+
 int sdata_pid_decode_and_apply(const sdata_pid_rule_t *rule,
                                const uint8_t *rsp, size_t len,
                                sdata_telemetry_t *t, uint32_t now_ms)
@@ -163,6 +169,9 @@ int sdata_pid_decode_and_apply(const sdata_pid_rule_t *rule,
     /* 若请求为 0x21 <lid>（KWP ReadDataByLocalIdentifier），要求正响应回显相同 LID */
     if (rule->req[0] == 0x21u && rule->req_len >= 2u) {
         if (len < 2u || rsp[1] != rule->req[1]) return 0;
+    }
+    if (rule->req[0] == 0x2cu && rule->req_len >= 2u && rule->req[1] == 0x10u) {
+        if (len < 2u || rsp[1] != 0x10u) return 0;
     }
     /* 响应长度范围校验，防止异构车型将未知大块随机字节误锁为温度/转速 */
     if (rule->min_rsp_len > 0u && len < (size_t)rule->min_rsp_len) return 0;
@@ -190,7 +199,14 @@ int sdata_pid_decode_and_apply(const sdata_pid_rule_t *rule,
     switch (rule->enc) {
     case SDATA_ENC_U8:
         raw = rsp[rule->offset];
+        /* #9. The M57 also answers 224000. Its FF padding used to pass
+         * the gasoline conversion as 143 C and lock out other rules. */
+        if (raw == 0xffu && rule->ecu == SDATA_ECU_DME &&
+            (rule->channel == SDATA_CH_WT || rule->channel == SDATA_CH_OIL) &&
+            rule->req_len == 3u && rule->req[0] == 0x22u &&
+            rule->req[1] == 0x40u && rule->req[2] == 0u) return 0;
         break;
+    case SDATA_ENC_DDE606_BE:
     case SDATA_ENC_U16_BE:
         if (rule->offset + 1u >= len) return 0;
         raw = ((uint32_t)rsp[rule->offset] << 8) | (uint32_t)rsp[rule->offset + 1u];
@@ -211,7 +227,9 @@ int sdata_pid_decode_and_apply(const sdata_pid_rule_t *rule,
 
     /* 限制 |scale_num| <= 32767，确保最大 u16(65535)/s16(-32768) * scale_num 永不触发 int32 溢出 UB */
     if (rule->scale_num < -32767 || rule->scale_num > 32767) return 0;
-    {
+    if (rule->enc == SDATA_ENC_DDE606_BE) {
+        if (!decode_dde606_word(rule, raw, &val)) return 0;
+    } else {
         int32_t den = (rule->scale_den == 0) ? 1 : rule->scale_den;
         int32_t prod = is_signed ? (raw_s * rule->scale_num) : ((int32_t)raw * rule->scale_num);
         val = sdata_sdiv32(prod, den) + rule->offset_val;
@@ -368,6 +386,13 @@ uint8_t sdata_extract_f150_dme_info(const uint8_t *rsp, size_t len,
     case 0x0f17b8u:
     case 0x0f17bcu:
     case 0x0f1ef0u:
+    case 0x0f1740u: /* D72N47A0, F25 / F10 */
+    case 0x0f18a0u:
+    case 0x0f1920u:
+    case 0x0f1f70u: /* D75BX7A0 and D70BX7A0 */
+    case 0x0f1f80u:
+    case 0x0f1f90u:
+    case 0x0f1fa0u:
         prof = SDATA_F150_PROF_BOSCH_DIESEL;
         vendor = SDATA_DME_VENDOR_BOSCH;
         break;
@@ -379,6 +404,47 @@ uint8_t sdata_extract_f150_dme_info(const uint8_t *rsp, size_t len,
 
     if (out_prof) *out_prof = prof;
     return vendor;
+}
+
+int sdata_is_dde606_m57(const uint8_t *rsp, size_t len)
+{
+    /* Identification fields only, independent of VIN, chassis coding or CIC build. */
+    return len == 60u && sdata_extract_1a80_vendor(rsp, len) == SDATA_DME_VENDOR_BOSCH &&
+           rsp[4] == 0x07u && rsp[5] == 0x81u && rsp[6] == 0x11u && rsp[7] == 0x51u &&
+           rsp[33] == 0x04u && rsp[34] == 0x71u && rsp[35] == 0x84u && rsp[36] == 0x90u;
+}
+
+/* #11 D_MOTOR 7Q diagnostic index 0020, restricted to the
+ * observed part number. Do not infer this family from a 55-byte reply. */
+int sdata_is_n62_tue2(const uint8_t *rsp, size_t len)
+{
+    return len == 31u && sdata_extract_1a80_vendor(rsp, len) == SDATA_DME_VENDOR_BOSCH &&
+           rsp[4] == 0x07u && rsp[5] == 0x60u && rsp[6] == 0x09u && rsp[7] == 0x23u &&
+           rsp[10] == 0u && rsp[11] == 0x20u && rsp[12] == 0x37u && rsp[13] == 0x51u;
+}
+
+int sdata_is_dde7_kwp(const uint8_t *rsp, size_t len)
+{
+    /* E-series 1A80. T_GRTB on ECU 12 indexes by (VAR, DIAG). Only use
+     * variants whose DDE measurement definitions share the same fields.
+     * Matching a Bosch supplier or a diesel UDS index alone is insufficient. */
+    static const uint8_t variants[][3] = {
+        {'W', 'A', 0x10}, {'W', 'A', 0x11}, {'W', 'A', 0x20}, /* D70N47A0/B0 */
+        {'W', 'B', 0x10}, {'W', 'B', 0x11}, {'W', 'B', 0x30}, /* D71N47A0 */
+        {'W', 'B', 0x40}, {'W', 'B', 0x60},                   /* D71N47C0 */
+        {'W', 'E', 0x10}, {'Z', 'Z', 0x20},                   /* D72N47B0 */
+        {'X', 'Y', 0x20},                                     /* D73N47A0 */
+        {'W', 'D', 0x10}, {'W', 'D', 0x30}, {'X', 'Y', 0x10}  /* D73N57B0/C0/D0 */
+    };
+    unsigned i;
+    if ((len != 31u && len != 60u) ||
+        sdata_extract_1a80_vendor(rsp, len) != SDATA_DME_VENDOR_BOSCH || rsp[10] != 0u)
+        return 0;
+    for (i = 0; i < sizeof(variants) / sizeof(variants[0]); ++i) {
+        if (rsp[12] == variants[i][0] && rsp[13] == variants[i][1] && rsp[11] == variants[i][2])
+            return 1;
+    }
+    return 0;
 }
 
 int sdata_decode_f_series_4000(const uint8_t *rsp, size_t len, uint8_t f150_prof,
@@ -403,7 +469,7 @@ int sdata_decode_f_series_4000(const uint8_t *rsp, size_t len, uint8_t f150_prof
         rpm_v = (int32_t)(((uint32_t)rsp[10] << 8) | (uint32_t)rsp[11]);
         if (rpm_v >= 0 && rpm_v <= 9000) rpm_ok = 1;
         wt_c = sdata_sdiv32((int32_t)rsp[19] * 3, 4) - 48;
-        if (wt_c >= -40 && wt_c <= 150) wt_ok = 1;
+        if (rsp[19] != 0xffu && wt_c >= -40 && wt_c <= 150) wt_ok = 1;
     } else if (f150_prof == SDATA_F150_PROF_BOSCH_GAS) {
         uint32_t raw_rpm;
         if (len < 31u) return 0;
@@ -411,7 +477,7 @@ int sdata_decode_f_series_4000(const uint8_t *rsp, size_t len, uint8_t f150_prof
         rpm_v = sdata_sdiv32((int32_t)raw_rpm, 4);
         if (rpm_v >= 0 && rpm_v <= 9000) rpm_ok = 1;
         wt_c = sdata_sdiv32((int32_t)rsp[22] * 3, 4) - 48;
-        if (wt_c >= -40 && wt_c <= 150) wt_ok = 1;
+        if (rsp[22] != 0xffu && wt_c >= -40 && wt_c <= 150) wt_ok = 1;
     } else {
         return 0;
     }
@@ -528,6 +594,8 @@ static void add_u21_rule(sdata_pid_map_t *map, uint8_t ch, uint8_t ecu,
     r->max_valid = vmax;
 }
 
+static void add_voltage_and_fuel(sdata_pid_map_t *map, int include_dme);
+
 void sdata_pid_map_load_universal_autoprobe(sdata_pid_map_t *map)
 {
     if (!map) return;
@@ -567,6 +635,13 @@ void sdata_pid_map_load_universal_autoprobe(sdata_pid_map_t *map)
     add_u22_vendor_rule(map, SDATA_CH_RPM, SDATA_ECU_DME, SDATA_DME_VENDOR_BOSCH,   0x58u, 0x19u,  3u, SDATA_ENC_S16_BE, 5u,  5u,  1, 2, 0, 0, 9000);
     add_u22_vendor_rule(map, SDATA_CH_RPM, SDATA_ECU_DME, SDATA_DME_VENDOR_BOSCH,   0x58u, 0x0cu,  3u, SDATA_ENC_U8,     4u,  4u, 40, 1, 0, 0, 9000);
 
+    add_voltage_and_fuel(map, 1);
+    /* SPD 实时车速 (km/h, 0..320) — SAE 标准 UDS 22 F4 0D (1B, 精确 4B 响应)，追加在末尾保索引兼容 */
+    add_u22_vendor_rule(map, SDATA_CH_SPD, SDATA_ECU_DME, SDATA_DME_VENDOR_ANY, 0xf4u, 0x0du, 3u, SDATA_ENC_U8, 4u, 4u, 1, 1, 0, 0, 320);
+}
+
+static void add_voltage_and_fuel(sdata_pid_map_t *map, int include_dme)
+{
     /*
      * VOLT 系统电压 (0.1V 定点, 90..165 => 9.0..16.5V)：
      *   - 先试 DME 标准 UDS 22 F4 42 (mV, 5B, F 系 / MEVD172 优先)；
@@ -576,7 +651,8 @@ void sdata_pid_map_load_universal_autoprobe(sdata_pid_map_t *map)
      *   - 最后回退 CIC 本机 (0x63) 22 17 0C (mV, 5B, 实车 fs0.img 符号实证)；
      *   - 原 GS1912 0x18 21 02 已实车冷/温/热抓包证实为 6HP 变速箱油温 (ATF)，已永久移除。
      */
-    add_u22_rule(map, SDATA_CH_VOLT, SDATA_ECU_DME,   0xf4u, 0x42u, 3u, SDATA_ENC_U16_BE, 5u, 5u, 1, 100, 0, 90, 165);
+    if (include_dme)
+        add_u22_rule(map, SDATA_CH_VOLT, SDATA_ECU_DME,   0xf4u, 0x42u, 3u, SDATA_ENC_U16_BE, 5u, 5u, 1, 100, 0, 90, 165);
     add_u21_rule(map, SDATA_CH_VOLT, SDATA_ECU_KOMBI, 0x21u,        2u, SDATA_ENC_U16_BE, 4u, 4u, 1, 100, 0, 90, 165);
     add_u22_rule(map, SDATA_CH_VOLT, SDATA_ECU_CIC,   0x17u, 0x0cu, 3u, SDATA_ENC_U16_BE, 5u, 5u, 1, 100, 0, 90, 165);
 
@@ -584,10 +660,111 @@ void sdata_pid_map_load_universal_autoprobe(sdata_pid_map_t *map)
     add_u21_rule(map, SDATA_CH_FUEL, SDATA_ECU_KOMBI, 0x0au,      8u, SDATA_ENC_U16_BE,10u,  0u, 10, 128,   0,   0, 1000);
     add_u22_rule(map, SDATA_CH_FUEL, SDATA_ECU_KOMBI, 0xd1u, 0x0du,3u, SDATA_ENC_U16_BE,5u,  6u,  1,  10,   0,   0, 1000);
     add_u22_rule(map, SDATA_CH_FUEL, SDATA_ECU_KOMBI, 0x20u, 0x10u,3u, SDATA_ENC_U16_BE,5u,  6u,  1,   1,   0,   0, 1000);
-
-    /* SPD 实时车速 (km/h, 0..320) — SAE 标准 UDS 22 F4 0D (1B, 精确 4B 响应)，追加在末尾保索引兼容 */
-    add_u22_vendor_rule(map, SDATA_CH_SPD, SDATA_ECU_DME, SDATA_DME_VENDOR_ANY, 0xf4u, 0x0du, 3u, SDATA_ENC_U8, 4u, 4u, 1, 1, 0, 0, 320);
 }
+
+void sdata_pid_map_load_n62_tue2(sdata_pid_map_t *map)
+{
+    if (!map) return;
+    memset(map, 0, sizeof(*map));
+    sdata_str_copy(map->source_note, sizeof(map->source_note), "N62_TUE2_224000");
+    /* STATUS_MESSWERTE. Offsets include 62 40 00. The per-round cache
+     * shares one read between both channels. Byte 17 is intake air.
+     * No supported read-only oil measurement is available on this DME. */
+    add_u22_vendor_rule(map, SDATA_CH_WT, SDATA_ECU_DME, SDATA_DME_VENDOR_BOSCH,
+                        0x40u, 0x00u, 18u, SDATA_ENC_U8, 55u, 55u, 3, 4, -48, -40, 150);
+    add_u22_vendor_rule(map, SDATA_CH_RPM, SDATA_ECU_DME, SDATA_DME_VENDOR_BOSCH,
+                        0x40u, 0x00u, 10u, SDATA_ENC_U16_BE, 55u, 55u, 1, 4, 0, 0, 9000);
+    add_voltage_and_fuel(map, 0);
+}
+
+/* 2C 10 returns a big-endian word per requested value after 6C 10.
+ * Each measurement ID here fits in the low byte. Reject other frame sizes. */
+static void add_dde606(sdata_pid_map_t *map, uint8_t ch, uint8_t first,
+                       uint8_t second, uint8_t off, int32_t low, int32_t high)
+{
+    sdata_pid_rule_t *r;
+    if (map->count >= SDATA_PID_MAX_RULES) return;
+    r = &map->rules[map->count++];
+    r->enabled = 1;
+    r->unverified_candidate = 1;
+    r->channel = ch;
+    r->ecu = SDATA_ECU_DME;
+    r->dme_vendor = SDATA_DME_VENDOR_BOSCH;
+    r->req_len = second ? 6u : 4u;
+    r->req[0] = 0x2cu;
+    r->req[1] = 0x10u;
+    r->req[3] = first;
+    r->req[5] = second;
+    r->offset = off;
+    r->enc = SDATA_ENC_DDE606_BE;
+    r->min_rsp_len = r->max_rsp_len = r->req_len;
+    r->min_valid = low;
+    r->max_valid = high;
+}
+
+void sdata_pid_map_load_dde606(sdata_pid_map_t *map)
+{
+    if (!map) return;
+    memset(map, 0, sizeof(*map));
+    sdata_str_copy(map->source_note, sizeof(map->source_note), "M57_DDE606_2C10");
+    /* Share one RPM + coolant frame via the per-round cache. Each channel
+     * can fall back independently if the controller rejects the pair. */
+    add_dde606(map, SDATA_CH_WT,  0x9eu, 0x95u, 4u, -40, 150);
+    add_dde606(map, SDATA_CH_RPM, 0x9eu, 0x95u, 2u,   0, 6500);
+    add_dde606(map, SDATA_CH_WT,  0x95u, 0u,    2u, -40, 150);
+    add_dde606(map, SDATA_CH_WT,  0x05u, 0u,    2u, -40, 150);
+    add_dde606(map, SDATA_CH_RPM, 0x9eu, 0u,    2u,   0, 6500);
+    add_dde606(map, SDATA_CH_OIL, 0xc1u, 0u,    2u, -40, 180);
+    add_dde606(map, SDATA_CH_SPD, 0xe5u, 0u,    2u,   0, 250);
+    add_voltage_and_fuel(map, 1);
+}
+
+/* Standard read-only rules shared by the E-series DDE fallback and the
+ * F-series UDS-only map. Preserve exact response lengths and reject padding. */
+#define DDE7_STD_RULES \
+        "RPM=12,22F40C,3,u16be,1,4,0,0,6500,len=5\n" \
+        "WT=12,22F405,3,u8,1,1,-40,-40,150,len=4\n" \
+        "OIL=12,22F45C,3,u8,1,1,-40,-40,170,len=4\n" \
+        "SPD=12,22F40D,3,u8,1,1,0,0,254,len=4\n" \
+        "VOLT=60,2121,2,u16be,1,100,0,90,165,len=4\n" \
+        "VOLT=12,22F442,3,u16be,1,100,0,90,165,len=5\n" \
+        "VOLT=63,22170C,3,u16be,1,100,0,90,165,len=5\n" \
+        "FUEL=60,210A,8,u16be,10,128,0,0,1000,minlen=10\n" \
+        "FUEL=60,22D10D,3,u16be,1,10,0,0,1000,len=5..6\n" \
+        "FUEL=60,222010,3,u16be,1,1,0,0,1000,len=5..6\n"
+
+static void load_dde7_rules(sdata_pid_map_t *map, const char *rules, size_t size, const char *name)
+{
+    if (!map) return;
+    if (sdata_pid_map_parse_text(map, rules, size) != 0) {
+        memset(map, 0, sizeof(*map));
+        return;
+    }
+    map->loaded_from_file = 0;
+    sdata_str_copy(map->source_note, sizeof(map->source_note), name);
+}
+
+void sdata_pid_map_load_dde7_kwp(sdata_pid_map_t *map)
+{
+    /* #2. 6C 10 only echoes the block type. Distinguish blocks by size,
+     * and share one read per round between RPM and coolant. */
+    static const char rules[] =
+        "RPM=12,2C1018810547,2,u16be,1,2,0,0,6500,len=6\n"
+        "WT=12,2C1018810547,4,u16be,1,100,-100,-40,150,len=6\n"
+        "RPM=12,2C10000C0005,2,u16be,1,4,0,0,6500,len=5\n"
+        "WT=12,2C10000C0005,4,u8,1,1,-40,-40,150,len=5\n"
+        "OIL=12,2C100458,2,u16be,1,100,-100,-40,170,len=4\n"
+        "SPD=12,2C10000D,2,u8,1,1,0,0,254,len=3\n"
+        DDE7_STD_RULES;
+    load_dde7_rules(map, rules, sizeof(rules) - 1u, "DDE7_KWP_2C10");
+}
+
+void sdata_pid_map_load_dde7_uds(sdata_pid_map_t *map)
+{
+    static const char rules[] = DDE7_STD_RULES;
+    load_dde7_rules(map, rules, sizeof(rules) - 1u, "DDE7_UDS_F4");
+}
+#undef DDE7_STD_RULES
 
 void sdata_pid_map_load_e92_autoprobe(sdata_pid_map_t *map)
 {
@@ -657,8 +834,8 @@ void sdata_autoprobe_note_locked_fail(sdata_autoprobe_t *ap, const sdata_pid_map
     }
 }
 
-int sdata_autoprobe_maybe_revive(sdata_autoprobe_t *ap, const sdata_pid_map_t *map,
-                                 uint32_t now_ms, uint32_t revive_ms)
+static int revive_candidates(sdata_autoprobe_t *ap, const sdata_pid_map_t *map,
+                             uint32_t now_ms, uint32_t revive_ms, uint8_t vendor)
 {
     uint32_t eff_ms;
     unsigned ch;
@@ -675,7 +852,8 @@ int sdata_autoprobe_maybe_revive(sdata_autoprobe_t *ap, const sdata_pid_map_t *m
             continue;
         }
         for (i = 0u; i < map->count && i < SDATA_PID_MAX_RULES; ++i) {
-            if (map->rules[i].enabled && map->rules[i].channel == (uint8_t)ch) {
+            if (map->rules[i].enabled && map->rules[i].channel == (uint8_t)ch &&
+                sdata_pid_rule_vendor_matches(&map->rules[i], vendor)) {
                 ++total;
                 if (!ap->rule_dead[i]) ++alive;
             }
@@ -686,7 +864,8 @@ int sdata_autoprobe_maybe_revive(sdata_autoprobe_t *ap, const sdata_pid_map_t *m
                 ap->ch_dead_since_ms[ch] = now_ms;
             } else if ((uint32_t)(now_ms - ap->ch_dead_since_ms[ch]) >= eff_ms) {
                 for (i = 0u; i < map->count && i < SDATA_PID_MAX_RULES; ++i) {
-                    if (map->rules[i].enabled && map->rules[i].channel == (uint8_t)ch) {
+                    if (map->rules[i].enabled && map->rules[i].channel == (uint8_t)ch &&
+                        sdata_pid_rule_vendor_matches(&map->rules[i], vendor)) {
                         ap->rule_dead[i] = 0u;
                         ap->rule_misses[i] = 0u;
                     }
@@ -704,6 +883,36 @@ int sdata_autoprobe_maybe_revive(sdata_autoprobe_t *ap, const sdata_pid_map_t *m
     return revived;
 }
 
+int sdata_autoprobe_maybe_revive(sdata_autoprobe_t *ap, const sdata_pid_map_t *map,
+                                 uint32_t now_ms, uint32_t revive_ms)
+{
+    return revive_candidates(ap, map, now_ms, revive_ms, SDATA_DME_VENDOR_ANY);
+}
+
+void sdata_autoprobe_prepare_round(sdata_autoprobe_t *ap, const sdata_pid_map_t *map,
+                                   uint32_t now_ms, uint8_t vendor)
+{
+    unsigned ch;
+    if (!ap || !map) return;
+    /* A Siemens car never tries Bosch-only entries (and vice versa).
+     * They cannot count as viable alternatives to a lost measurement. */
+    (void)revive_candidates(ap, map, now_ms, SDATA_AUTOPROBE_REVIVE_MS, vendor);
+    for (ch = 0; ch < SDATA_CH_COUNT; ++ch) {
+        uint32_t i;
+        if (ap->locked[ch] || !ap->last_good[ch]) continue;
+        i = (uint32_t)ap->last_good[ch] - 1u;
+        if (i >= map->count || i >= SDATA_PID_MAX_RULES || !ap->rule_dead[i] ||
+            !map->rules[i].enabled || map->rules[i].channel != ch ||
+            !sdata_pid_rule_vendor_matches(&map->rules[i], vendor)) continue;
+        if ((uint32_t)(now_ms - ap->last_try_ms[ch]) < SDATA_AUTOPROBE_RETRY_MS) continue;
+        /* Permit one attempt with the known working request. Another miss
+         * returns it to cooldown. Only a decoded reply can restore a value. */
+        ap->rule_dead[i] = 0u;
+        ap->rule_misses[i] = 1u;
+        ap->last_try_ms[ch] = now_ms;
+    }
+}
+
 int sdata_autoprobe_try_lock(sdata_autoprobe_t *ap, const sdata_pid_map_t *map,
                              uint32_t rule_idx, const uint8_t *rsp, size_t len,
                              sdata_telemetry_t *t, uint32_t now_ms)
@@ -717,6 +926,8 @@ int sdata_autoprobe_try_lock(sdata_autoprobe_t *ap, const sdata_pid_map_t *map,
     }
     ap->locked[r->channel] = 1u;
     ap->locked_rule[r->channel] = (uint8_t)rule_idx;
+    ap->last_good[r->channel] = (uint8_t)(rule_idx + 1u);
+    ap->last_try_ms[r->channel] = now_ms;
     ap->locked_fails[r->channel] = 0u;
     ap->ch_all_dead[r->channel] = 0u;
     ap->ch_dead_since_ms[r->channel] = 0u;
@@ -915,39 +1126,29 @@ void sdata_format_main_lines_lang(const sdata_telemetry_t *t,
         sdata_str_append(lines[0], 96u, "--");
     }
 
-    /* 行 1: OIL (+ 行程峰值) */
+    /* 行 1: OIL */
     sdata_str_append(lines[1], 96u, is_en ? "Oil Temp      "
                                   : is_tw ? "\xe6\xa9\x9f\xe6\xb2\xb9\xe6\xba\xab\xe5\xba\xa6      "
                                           : "\xe6\x9c\xba\xe6\xb2\xb9\xe6\xb8\xa9\xe5\xba\xa6      ");
     if (t->ch[SDATA_CH_OIL].valid) {
         sdata_append_i32(lines[1], 96u, t->ch[SDATA_CH_OIL].value);
         sdata_str_append(lines[1], 96u, " \xc2\xb0" "C");
-        if (t->peak_oil_valid && t->peak_oil > t->ch[SDATA_CH_OIL].value) {
-            sdata_str_append(lines[1], 96u, is_en ? "  (Pk " : "  (\xe5\xb3\xb0 ");
-            sdata_append_i32(lines[1], 96u, t->peak_oil);
-            sdata_str_append(lines[1], 96u, ")");
-        }
     } else {
         sdata_str_append(lines[1], 96u, "--");
     }
 
-    /* 行 2: RPM (+ 行程峰值) */
+    /* 行 2: RPM */
     sdata_str_append(lines[2], 96u, is_en ? "Engine RPM    "
                                   : is_tw ? "\xe5\xbc\x95\xe6\x93\x8e\xe8\xbd\x89\xe9\x80\x9f      "
                                           : "\xe5\xbc\x95\xe6\x93\x8e\xe8\xbd\xac\xe9\x80\x9f      ");
     if (t->ch[SDATA_CH_RPM].valid) {
         sdata_append_i32(lines[2], 96u, t->ch[SDATA_CH_RPM].value);
         sdata_str_append(lines[2], 96u, " rpm");
-        if (t->peak_rpm_valid && t->peak_rpm > t->ch[SDATA_CH_RPM].value) {
-            sdata_str_append(lines[2], 96u, is_en ? "  (Pk " : "  (\xe5\xb3\xb0 ");
-            sdata_append_i32(lines[2], 96u, t->peak_rpm);
-            sdata_str_append(lines[2], 96u, ")");
-        }
     } else {
         sdata_str_append(lines[2], 96u, "--");
     }
 
-    /* 行 3: VOLT (+ 车速及峰值，若车速无效则保持原样) */
+    /* 行 3: VOLT (+ 实时车速，若车速无效则保持原样) */
     sdata_str_append(lines[3], 96u, is_en ? "Battery Volt  "
                                   : is_tw ? "\xe9\x9b\xbb\xe7\x93\xb6\xe9\x9b\xbb\xe5\xa3\x93      "
                                           : "\xe7\x94\xb5\xe7\x93\xb6\xe7\x94\xb5\xe5\x8e\x8b      ");
@@ -961,11 +1162,6 @@ void sdata_format_main_lines_lang(const sdata_telemetry_t *t,
         sdata_str_append(lines[3], 96u, "  |  ");
         sdata_append_i32(lines[3], 96u, t->ch[SDATA_CH_SPD].value);
         sdata_str_append(lines[3], 96u, " km/h");
-        if (t->peak_spd_valid && t->peak_spd > t->ch[SDATA_CH_SPD].value) {
-            sdata_str_append(lines[3], 96u, is_en ? " (Pk " : " (\xe5\xb3\xb0 ");
-            sdata_append_i32(lines[3], 96u, t->peak_spd);
-            sdata_str_append(lines[3], 96u, ")");
-        }
     }
 
     /* 行 4: FUEL */
@@ -1017,7 +1213,7 @@ void sdata_format_main_lines_lang(const sdata_telemetry_t *t,
         if (no_prof) {
             sdata_str_append(lines[6], 96u, "Needs Profile");
         } else if (split_enabled) {
-            sdata_str_append(lines[6], 96u, "ON (pick Sport Data)");
+            sdata_str_append(lines[6], 96u, "ON");
         } else {
             sdata_str_append(lines[6], 96u, "OFF");
         }
@@ -1026,7 +1222,7 @@ void sdata_format_main_lines_lang(const sdata_telemetry_t *t,
         if (no_prof) {
             sdata_str_append(lines[6], 96u, "\xe9\x9c\x80\xe5\x8c\xb9\xe9\x85\x8dProfile");
         } else if (split_enabled) {
-            sdata_str_append(lines[6], 96u, "\xe5\xb7\xb2\xe9\x96\x8b\xe5\x95\x9f(\xe9\x81\xb8Sport Data)");
+            sdata_str_append(lines[6], 96u, "\xe5\xb7\xb2\xe9\x96\x8b\xe5\x95\x9f");
         } else {
             sdata_str_append(lines[6], 96u, "\xe5\xb7\xb2\xe9\x97\x9c\xe9\x96\x89");
         }
@@ -1035,7 +1231,7 @@ void sdata_format_main_lines_lang(const sdata_telemetry_t *t,
         if (no_prof) {
             sdata_str_append(lines[6], 96u, "\xe9\x9c\x80\xe5\x8c\xb9\xe9\x85\x8dProfile");
         } else if (split_enabled) {
-            sdata_str_append(lines[6], 96u, "\xe5\xb7\xb2\xe5\xbc\x80\xe5\x90\xaf(\xe9\x80\x89Sport Data)");
+            sdata_str_append(lines[6], 96u, "\xe5\xb7\xb2\xe5\xbc\x80\xe5\x90\xaf");
         } else {
             sdata_str_append(lines[6], 96u, "\xe5\xb7\xb2\xe5\x85\xb3\xe9\x97\xad");
         }
@@ -1449,14 +1645,6 @@ size_t sdata_telemetry_format_snapshot(const sdata_telemetry_t *t,
 
     sdata_str_append(out, cap, "thermal=");
     sdata_append_i32(out, cap, sdata_thermal_state(t));
-    sdata_str_append(out, cap, " peak wt=");
-    if (t->peak_wt_valid) sdata_append_i32(out, cap, t->peak_wt); else sdata_str_append(out, cap, "--");
-    sdata_str_append(out, cap, " oil=");
-    if (t->peak_oil_valid) sdata_append_i32(out, cap, t->peak_oil); else sdata_str_append(out, cap, "--");
-    sdata_str_append(out, cap, " rpm=");
-    if (t->peak_rpm_valid) sdata_append_i32(out, cap, t->peak_rpm); else sdata_str_append(out, cap, "--");
-    sdata_str_append(out, cap, " spd=");
-    if (t->peak_spd_valid) sdata_append_i32(out, cap, t->peak_spd); else sdata_str_append(out, cap, "--");
     sdata_str_append(out, cap, "\n");
 
     if (t->last_raw_len > 0u) {
