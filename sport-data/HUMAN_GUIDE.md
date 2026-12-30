@@ -52,7 +52,7 @@ Grab a regular USB stick (**8 GB – 32 GB** works best; back up anything import
 ### Step 1: Download and **unzip directly onto the USB root**
 
 Open **Releases** on the right side of this GitHub page and download **`BMW-CIC-SportData-Install.zip`**.  
-You can install v1.1.6 directly over v1.1.3 through v1.1.5, including Hotfix 1, or over RightFocus Test3. Copy `copie_scr.sh` and the entire `SDATA/` folder from the same ZIP to the root of the USB drive.
+You can upgrade directly to v1.1.11 from standard v1.1.3 through v1.1.10 (including v1.1.5 Hotfix 1), RightFocus Test3 or v1.1.8-I14T1. Copy `copie_scr.sh` and the entire `SDATA/` folder from the same ZIP to the root of the USB drive.
 
 ```text
 ✅ RIGHT (you see copie_scr.sh and SDATA as soon as you open the USB):
@@ -88,7 +88,8 @@ Keep power stable. Some early systems take longer to identify the firmware. The 
 - In `SD116.TXT` at the root of the drive, find the last `SD116 START`. `INSTALLED_REBOOTING` means an update was written. `UP_TO_DATE_NO_REBOOT` means the files matched on that pass. Both can appear after a second scan.
 - If there is no new record, check the USB root, format, write access and glovebox port. `FAIL_LAYOUT` means the matching `SDATA/install.sh` is missing. `FAIL_HELPER` means verification could not start. Extract the same complete ZIP to a clean drive and try again.
 - Check the USB drive on a computer. `OK` in `DONE` confirms the file checks passed. Confirm the menu entry on the CIC.
-- Look for `HMI build=` in `SDATA_INSTALL.log`. Expect `connector id=17` on `B0909-500-0920E Build 84`, `124` on `B1003-500-0947B Build 51` and `0` otherwise. If you see `FAIL_ID17_IN_USE`, `FAIL_ID124_IN_USE` or `FAIL_B1003_BUILD`, keep the log and check the firmware and existing plugins before retrying.
+- Look for `HMI build=` in `SDATA_INSTALL.log`. Expect `connector id=17` on `B0909-500-0920E Build 84`, `124` on `B1003-500-0947B Build 51` and `0` otherwise. If you see `FAIL_B0909_BUILD`, `FAIL_ID17_IN_USE`, `FAIL_ID124_IN_USE` or `FAIL_B1003_BUILD`, keep the log and check the firmware and existing plugins before retrying.
+- H09232A needs a readable head unit build. An existing ID 17 is protected if the build is unknown. I10244A needs a live Build 51 banner and matching hbdata. Do not install over a third-party bundle.
 - *Optional manual reboot*: Place an empty file named `noreboot.off` inside `SDATA/` to skip auto-reboot.
 
 ### Step 5: Enjoy!
@@ -114,14 +115,17 @@ All 5 live numbers are ready to go!
   - If the right pane already shows trip data, stay on the left. The five readings appear under the original **Trip computer** title.
   - If you see a map or another view, push the controller right, choose **Splitscreen content → Sport Data** and push left to return. If the menu still says **Trip computer**, select that entry. Only the menu item changes its name.
   - Turn **Splitscreen** off in Sport Data to restore the trip readings. The pane stays open. The next time you open the menu, the item reads **Trip computer** again.
-- **Language / 界面语言 / 介面語言**: One-click cycle between **简体中文**, **English**, and **繁體中文** (saved automatically).
+- **Language** is on row 8 of the Sport Data main page. Each press advances one step through **简体中文 → English → 繁體中文 → Русский → 简体中文**. Your choice survives restarts and upgrades.
+  - From English, press twice for Russian. If the CIC font shows squares instead of Cyrillic letters, press twice more on row 8 to return to English. An E70 with a matching `N62_TUE2` defaults to English until you save a preference.
 - **Background polling** appears below **Language**. Scroll down to find it.
   - **Off** keeps diagnostics idle until you open Sport Data. Leave the page before opening CIC Live Monitor, BMW Diagnostics or another diagnostic app. The top bar and split pane stop showing Sport Data outside the page. Your display choices are saved.
   - **On** (default) keeps data available for either display. The app briefly releases the connection between batches, so updates can pause. Other apps may still encounter contention. With both displays disabled, Sport Data disconnects on exit in either mode.
   - The CIC remembers this setting after a restart.
 - **F10 523i and 535d**. If the native gateway stays silent, Sport Data tries the CIC’s local TCP connection automatically. A responsive gateway can still lack individual readings. On units without Chinese fonts, use row 8 to select English.
+- **E92 M3 (S65)**. Leave `pid_map.ini` at its default. A matching MSS60 automatically supplies coolant temperature, oil temperature and RPM. The 0–9,000 rpm display range leaves the rev limiter and CIC coding unchanged. To avoid conflicts over the temporary measurement block, stop Live Monitor and INPA before polling. The [test in #14](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/issues/14#issuecomment-8063622361) covers one European car with a warm engine. Cold starts remain untested.
 - **Diesel models**. Leave the default `pid_map.ini` in place for automatic detection. Supported E-series DDE7 units use the X1 E84 20d measurement blocks. F-series diesels use supported standard readings. Active custom maps take priority. A missing value shows `--`.
-- **E70 X5 4.8i N62_TUE2**. Check the main page for coolant and RPM on a matching ECU. The oil field stays blank. **E60 530Li B1003 Build 51** also uses only the main page. Keep the existing HMI profile and startup guard in place.
+- **E70 X5 4.8i N62_TUE2**. Check the main page for coolant and RPM on a matching ECU. The oil field stays blank. On B1107 Build 11, the two missing-profile messages are expected. The top bar and split screen keep their factory displays.
+- **E60 530Li B1003 Build 51** also uses only the main page. Keep the existing HMI profile and startup guard in place.
 - **E61 525d, M57 ([#9](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/issues/9))**. Keep the default `pid_map.ini`. A matching DDE606 selects the new readings automatically. Active custom rules take priority. On B1107 Build 11, check the main Sport Data page. The factory clock and split pane stay unchanged. If a reading is missing, insert the same installer again after using the new version and check the newest `SDATA_EXPORT/sdata.log` and `probe_hits.txt`. Remove vehicle identifiers before sharing logs.
 - **CarPlay**: Fully compatible — when CarPlay is active, this plugin politely steps aside from the top bar.
 
@@ -147,15 +151,18 @@ Right now, **B0909 (`CIC.C0D`)**, **B1009 (`K10234C`)**, and **late `CIC.C1A` (`
 
 ---
 
-## 6. Clean Uninstall (15 Seconds)
+## 6. Clean Uninstall (15 Seconds — Force-Clean)
 
-1. Download **`BMW-CIC-SportData-Uninstall.zip`** from Releases.
+Use the updated **force-clean** uninstaller whenever you want to remove Sport Data or clear a residual **`Core missing: /mnt/hbdebug/sdata`** menu left by an older uninstaller:
+
+1. Download the latest **`BMW-CIC-SportData-Uninstall.zip`** from Releases.
 2. Unzip it to the **root** of a FAT32 USB drive (you should see `copie_scr.sh` and `SDATA_UNINSTALL/`).
 3. With CIC booted, plug into the **glovebox USB port** and wait **15–20 seconds** — CIC will **automatically go black and reboot** (no need to hold the volume knob for 25 seconds). Unplug the USB drive anytime once the BMW logo comes back!
+   - Clears `555` read-only permissions, prioritizes deleting `SDPlugin.manifest` / `SDPlugin.xml` (so any residual menu disappears on reboot), and cleans SportData-only `hmigen` cache files. If `SDPlugin.so` is busy (`EBUSY`) while `HmiMain` is running, **plug the same USB drive once more after reboot** to clear the leftover `.so` shell.
    - Logs and configs are automatically backed up to `SDATA_EXPORT/`, and reboot is skipped if already clean (no reboot loop).
    - *Optional manual reboot*: Place an empty file named `noreboot.off` inside `SDATA_UNINSTALL/` to disable auto-reboot.
 
-CarPlay and all stock BMW files stay completely untouched.
+CarPlay (`CPL`), Android Auto (`AAP`), and all stock BMW files stay completely untouched.
 
 ---
 
@@ -165,7 +172,7 @@ CarPlay and all stock BMW files stay completely untouched.
   Check 3 things: (1) Are `copie_scr.sh` and `SDATA/` directly at the USB root (no extra folder, not zipped)? (2) Does `DONE` on the USB say `OK`? (3) Is `REMOTE_HMI = aktiv` coded on your CIC?
 - **All 5 numbers show `--`.**  
   Right after boot, the head unit's internal bus takes **~35–45 seconds** to wake up — wait a moment. Some engine values only appear when the engine is actually running. Occasional bus hiccups self-recover automatically within **15 seconds**.
-- **Want to use a specific engine template (N55 / N20 / S65 / N63 / Diesel)?**  
-  The default built-in autoprobe works for most cars automatically. To force a template from `profiles/pid_maps/`, run the uninstaller first, copy your chosen `.ini` to `SDATA/pid_map.ini` on the installer USB, and reinstall.
+- **Do I need a separate engine template?**
+  Most cars use automatic detection. The matching E92 M3 also works with the original, unmodified `e9x_m3_e60_m5_s65_s85.ini` template. Active custom rules take priority. To replace a custom map, back it up, run the uninstaller, copy your chosen file from `profiles/pid_maps/` to `SDATA/pid_map.ini` on the installer USB and reinstall.
 - **Is it free?**  
   **100% free for personal car owners!** Selling USB drives or charging installation/activation fees is strictly forbidden under [LICENSE](LICENSE) (`MITNC-NC-1.0` — non-commercial, Anthropic/Claude excluded).

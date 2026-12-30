@@ -922,6 +922,44 @@ static void test_autoprobe_and_utf16(void)
     printf("[PASS] test_autoprobe_and_utf16\n");
 }
 
+static void test_ru_split_atf(void)
+{
+    sdata_telemetry_t tel;
+    char col1[5][32], col2[5][16];
+    uint8_t ident[31] = {0x5a, 0x80};
+    unsigned profile;
+
+    ident[10] = 2u;
+    for (profile = 0u; profile < 5u; ++profile) {
+        ident[11] = (uint8_t)profile;
+        assert(sdata_egs_supports_atf(ident, sizeof ident));
+        assert(!sdata_egs_supports_atf(ident, 13u));
+    }
+    ident[11] = 5u;
+    assert(!sdata_egs_supports_atf(ident, sizeof ident));
+    ident[11] = 4u;
+    ident[12] = 0x53u;
+    ident[13] = 0x4cu;
+    assert(sdata_egs_supports_atf(ident, 14u));
+    ident[0] = 0x62u;
+    assert(!sdata_egs_supports_atf(ident, sizeof ident));
+
+    sdata_telemetry_init(&tel, 1000u);
+    sdata_telemetry_set_num(&tel, SDATA_CH_RPM, 750, SDATA_SRC_CDS, 10u);
+    sdata_format_split_rows_lang(&tel, SDATA_LANG_RU, col1, col2);
+    assert(strcmp(col1[2], "--") == 0 && strcmp(col2[2], "°C АКПП") == 0);
+
+    sdata_telemetry_set_num(&tel, SDATA_CH_ATF, -5, SDATA_SRC_MOIP, 20u);
+    sdata_format_split_rows_lang(&tel, SDATA_LANG_RU, col1, col2);
+    assert(strcmp(col1[2], "-5") == 0);
+    sdata_format_split_rows_lang(&tel, SDATA_LANG_EN_ATF, col1, col2);
+    assert(strcmp(col1[2], "-5") == 0 && strcmp(col2[2], "°C ATF") == 0);
+
+    sdata_telemetry_expire(&tel, 1020u);
+    sdata_format_split_rows_lang(&tel, SDATA_LANG_RU, col1, col2);
+    assert(strcmp(col1[2], "--") == 0);
+}
+
 static void test_v7_topbar_menu_and_split(void)
 {
     sdata_telemetry_t tel;
@@ -1234,6 +1272,88 @@ static void test_hmi_profile_i18n_and_pid_templates(void)
     }
 
     printf("[PASS] test_hmi_profile_i18n_and_pid_templates\n");
+}
+
+static void test_ru_ui(void)
+{
+    sdata_telemetry_t tel;
+    char lines[8][96], opts[6][64], hint[96], title[48];
+    char col1[5][32], col2[5][16];
+    uint16_t utf16[64];
+    static const char *const units[5] = { "°C ОЖ", "°C Масло", "°C АКПП", "В АКБ", "л топл." };
+    static const char *const values[5] = { "91", "87", "65", "14.1", "25.5" };
+    unsigned i;
+
+    assert(SDATA_LANG_ZH == 0 && SDATA_LANG_EN == 1 && SDATA_LANG_ZH_TW == 2 && SDATA_LANG_RU == 3);
+    sdata_telemetry_init(&tel, 1000u);
+    sdata_format_split_title_lang(&tel, SDATA_LANG_RU, title, sizeof(title));
+    assert(sdata_str_eq(title, "Sport Data"));
+    sdata_format_main_lines_lang(&tel, SDATA_BAR_OFF, 0, SDATA_LANG_RU, SDATA_NATIVE_ACTIVE, lines);
+    assert(sdata_str_eq(lines[0], "Темп. ОЖ  --"));
+    assert(sdata_str_eq(lines[5], "Верх. строка  Выкл. >"));
+    assert(sdata_str_eq(lines[6], "Раздел. экран  Выкл."));
+
+    /* #11, E70 B1107 Build 11 with the factory trip computer on the right. */
+    sdata_telemetry_set_num(&tel, SDATA_CH_WT, 53, SDATA_SRC_MOIP, 50u);
+    sdata_telemetry_set_num(&tel, SDATA_CH_FUEL, 485, SDATA_SRC_MOIP, 50u);
+    tel.tank_range_valid = 1;
+    tel.tank_range_km = 429;
+    sdata_format_main_lines_lang(&tel, SDATA_BAR_WT, 1, SDATA_LANG_RU, SDATA_NATIVE_NO_PROFILE, lines);
+    assert(sdata_str_eq(lines[0], "Темп. ОЖ  53 °C Прогрев"));
+    assert(sdata_str_eq(lines[4], "Топливо   48.5 л (429 км)"));
+    assert(sdata_str_eq(lines[5], "Верх. строка  Нет проф. >"));
+    assert(sdata_str_eq(lines[6], "Раздел. экран  Нет проф."));
+
+    sdata_telemetry_set_num(&tel, SDATA_CH_WT, 120, SDATA_SRC_MOIP, 60u);
+    tel.tank_range_km = 1234;
+    sdata_format_main_lines_lang(&tel, SDATA_BAR_FUEL, 0, SDATA_LANG_RU, SDATA_NATIVE_ACTIVE, lines);
+    assert(sdata_str_eq(lines[0], "Темп. ОЖ  120 °C Перегрев!"));
+    assert(sdata_str_eq(lines[4], "Топливо   48.5 л (1234 км)"));
+    assert(sdata_str_eq(lines[5], "Верх. строка  Топливо >"));
+    tel.tank_range_valid = 0;
+    sdata_format_main_lines_lang(&tel, SDATA_BAR_FUEL, 0, SDATA_LANG_RU, SDATA_NATIVE_ACTIVE, lines);
+    assert(sdata_str_eq(lines[4], "Топливо   48.5 л"));
+
+    sdata_telemetry_set_num(&tel, SDATA_CH_WT,   91, SDATA_SRC_MOIP, 100u);
+    sdata_telemetry_set_num(&tel, SDATA_CH_OIL,  87, SDATA_SRC_MOIP, 100u);
+    sdata_telemetry_set_num(&tel, SDATA_CH_RPM, 750, SDATA_SRC_MOIP, 100u);
+    sdata_telemetry_set_num(&tel, SDATA_CH_VOLT,141, SDATA_SRC_MOIP, 100u);
+    sdata_telemetry_set_num(&tel, SDATA_CH_SPD,  42, SDATA_SRC_MOIP, 100u);
+    sdata_telemetry_set_num(&tel, SDATA_CH_FUEL,255, SDATA_SRC_MOIP, 100u);
+    tel.tank_range_valid = 1;
+    tel.tank_range_km = 305;
+    sdata_format_main_lines_lang(&tel, SDATA_BAR_OIL, 1, SDATA_LANG_RU, SDATA_NATIVE_ACTIVE, lines);
+    assert(sdata_str_eq(lines[0], "Темп. ОЖ  91 °C Готов"));
+    assert(sdata_str_eq(lines[1], "Темп. масла      87 °C"));
+    assert(sdata_str_eq(lines[2], "Обороты          750 об/мин"));
+    assert(sdata_str_eq(lines[3], "Напряжение       14.1 В  |  42 км/ч"));
+    assert(sdata_str_eq(lines[4], "Топливо   25.5 л (305 км)"));
+    assert(sdata_str_eq(lines[5], "Верх. строка  Темп. масла >"));
+    assert(sdata_str_eq(lines[6], "Раздел. экран  Вкл."));
+    assert(sdata_str_eq(lines[7], "Язык             Русский >"));
+    assert(sdata_utf8_to_utf16(lines[7], utf16, 64u) == 26u);
+    assert(utf16[0] == 0x042fu && utf16[17] == 0x0420u);
+
+    sdata_format_top_menu_lang(SDATA_BAR_RPM, SDATA_LANG_RU, opts, hint);
+    assert(sdata_str_eq(opts[0], "   Выкл."));
+    assert(sdata_str_eq(opts[1], "   Темп. ОЖ"));
+    assert(sdata_str_eq(opts[2], "   Темп. масла"));
+    assert(sdata_str_eq(opts[3], "✓ Обороты"));
+    assert(sdata_str_eq(opts[4], "   Напряжение"));
+    assert(sdata_str_eq(opts[5], "   Остаток топлива"));
+    assert(sdata_str_eq(hint, "Выберите параметр рядом с часами и нажмите BACK"));
+    sdata_format_split_title_lang(&tel, SDATA_LANG_RU, title, sizeof(title));
+    assert(sdata_str_eq(title, "Sport Data"));
+    assert(sdata_str_eq(sdata_thermal_label(SDATA_THERM_COLD, SDATA_LANG_RU), "Холодный"));
+    assert(sdata_str_eq(sdata_thermal_label(SDATA_THERM_WARM, SDATA_LANG_RU), "Прогрев"));
+    assert(sdata_str_eq(sdata_thermal_label(SDATA_THERM_HOT, SDATA_LANG_RU), "Перегрев!"));
+    sdata_telemetry_set_num(&tel, SDATA_CH_ATF, 65, SDATA_SRC_MOIP, 100u);
+    sdata_format_split_rows_lang(&tel, SDATA_LANG_RU, col1, col2);
+    for (i = 0u; i < 5u; ++i) {
+        assert(sdata_str_eq(col1[i], values[i]));
+        assert(strlen(units[i]) < sizeof(col2[i]) && sdata_str_eq(col2[i], units[i]));
+    }
+    printf("[PASS] test_ru_ui\n");
 }
 
 static void test_bosch_mevd17_and_vendor_isolation(void)
@@ -2339,13 +2459,72 @@ static void test_moip_fseries_enhancements(void)
     printf("[PASS] test_moip_fseries_enhancements\n");
 }
 
+static void test_mss60_s65(void)
+{
+    static const uint8_t id[31] = {0x5a,0x80,0,0,7,0x85,0x43,0x17,0,2,0,0,0x4a,0x5a,0x20,0x10,3,9,0x56};
+    static const uint8_t clear[] = {0x2c,0xf0,4};
+    static const uint8_t def[] = {0x2c,0xf0,2,1,2,0x58,0x02,1};
+    static const char custom[] = "WT=12,2CF004,2,u8,1,1,0,0,100\nOIL=12,2CF0020102581C01,2,u16be,1,1,0,0,100\n";
+    static const struct { uint8_t idx; int raw, ok, val; } cases[] = {
+        {0,0,1,0}, {0,802,1,802}, {0,9000,1,9000}, {0,9001,0,0}, {0,65535,0,0},
+        {1,2331,0,0}, {1,2332,1,-40}, {1,2727,1,-1}, {1,2732,1,0}, {1,2737,1,1},
+        {1,3632,1,90}, {1,4232,1,150}, {1,4233,0,0}, {1,65535,0,0},
+        {2,0,0,0}, {2,2331,0,0}, {2,3732,1,100}, {2,4532,1,180}, {2,4533,0,0}, {2,32768,0,0}
+    };
+    sdata_moip_t m;
+    sdata_pid_map_t map;
+    sdata_telemetry_t t;
+    unsigned i;
+    uint8_t buf[40], invalid[sizeof(def)];
+    int fd[2];
+    assert(sdata_is_mss60_s65(id,31) && !sdata_is_mss60_s65(NULL,31));
+    assert(!sdata_is_mss60_s65(id,30) && !sdata_is_n62_tue2(id,31));
+    assert(!sdata_diag_allowed(clear,sizeof(clear)) && !sdata_diag_allowed(def,sizeof(def)));
+    assert(sdata_pid_map_parse_text(&map,custom,sizeof(custom)-1u)!=0);
+    assert(sdata_moip_build_request(buf,sizeof(buf),0xf7,0x12,def,sizeof(def))<0);
+    sdata_moip_init(&m);
+    assert(socketpair(AF_UNIX,SOCK_STREAM,0,fd)==0);
+    m.sock=fd[0]; m.registered=1;
+    assert(sdata_moip_send(&m,0x12,def,sizeof(def),sdata_clock_ms()+500u)<0);
+    m.mss60_confirmed=1;
+    assert(sdata_moip_send(&m,0x60,def,sizeof(def),sdata_clock_ms()+500u)<0);
+    assert(sdata_moip_send(&m,0x18,clear,sizeof(clear),sdata_clock_ms()+500u)<0);
+    assert(sdata_moip_send(&m,0x12,def,sizeof(def)-1u,sdata_clock_ms()+500u)<0);
+    for (i=2u;i<sizeof(def);++i) {
+        memcpy(invalid,def,sizeof(def)); invalid[i]=0x7fu;
+        assert(sdata_moip_send(&m,0x12,invalid,sizeof(def),sdata_clock_ms()+500u)<0);
+    }
+    assert(sdata_moip_send(&m,0x12,def,sizeof(def),sdata_clock_ms()+500u)==0);
+    assert(read(fd[1],buf,sizeof(buf))==22 && memcmp(buf+14,def,sizeof(def))==0);
+    sdata_moip_close(&m); close(fd[1]);
+    assert(!m.mss60_confirmed);
+    sdata_pid_map_load_mss60_s65(&map);
+    assert(!map.loaded_from_file && map.count==8u && map.rules[0].max_valid==9000);
+    for (i=0u;i<sizeof(cases)/sizeof(cases[0]);++i) {
+        const sdata_pid_rule_t *r=&map.rules[cases[i].idx];
+        uint8_t rsp[5]={0x61,0xf0,(uint8_t)(cases[i].raw>>8),(uint8_t)cases[i].raw,0};
+        sdata_telemetry_init(&t,5000u);
+        assert(r->unverified_candidate && !sdata_pid_decode_and_apply(r,rsp,3,&t,10));
+        assert(!sdata_pid_decode_and_apply(r,rsp,5,&t,10));
+        rsp[1]=0xf1;
+        assert(!sdata_pid_decode_and_apply(r,rsp,4,&t,10));
+        rsp[1]=0xf0;
+        assert(sdata_pid_decode_and_apply(r,rsp,4,&t,10)==cases[i].ok);
+        assert(t.ch[r->channel].valid==cases[i].ok);
+        if (cases[i].ok) assert(t.ch[r->channel].value==cases[i].val);
+    }
+    printf("[PASS] test_mss60_s65\n");
+}
+
 int main(void)
 {
     test_math();
     test_allowlist();
+    test_mss60_s65();
     test_moip_parse();
     test_telemetry_ui_and_bar();
     test_autoprobe_and_utf16();
+    test_ru_split_atf();
     test_v7_topbar_menu_and_split();
     test_split_handoff();
     test_split_trip_writes();
@@ -2353,6 +2532,7 @@ int main(void)
     test_split_off_on_visible_trip();
     test_split_hidden_chooser();
     test_hmi_profile_i18n_and_pid_templates();
+    test_ru_ui();
     test_bosch_mevd17_and_vendor_isolation();
     test_retry_interrupted_readings();
     test_n62_tue2();

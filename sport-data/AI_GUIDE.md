@@ -47,7 +47,7 @@ HmiMain (SH-4 QNX 6.3.2)
 | `src/plugin/sd_core_main.c` | HDD `libsportdata_core.so` entry (`sd_core_bind`): worker thread, dual-mode session open (`mtp03` QNX channel primary + TCP `127.0.0.1:10200` fallback), polling loop, config persistence, logging, snapshot writer, UI publishing. |
 | `src/plugin/cfw_sport_module.c` | Legacy CFW module (`libsportdata.so`) + shared `sdata_diag_query` integration used in tests. |
 | `src/plugin/sd_plugin_exports.map` / `sd_core_exports.map` / `exports.map` | Linker version scripts enforcing exact single-symbol exports. |
-| `src/core/moip_ro.c` & `include/sdata/moip_ro.h` | **Strictly read-only** GMTP v1 (`mtp03`) & MOIP 1.2 (TCP `10200`) transport, frame builder/parser, heartbeat auto-reply, diagnostic allowlist gate (`sdata_diag_allowed`), broadcast address blocker (`sdata_ecu_addr_allowed`). |
+| `src/core/moip_ro.c` & `include/sdata/moip_ro.h` | GMTP v1 (`mtp03`) and MOIP 1.2 (TCP `10200`) transport, frame builder/parser, heartbeat auto-reply, general and session allowlists (`sdata_diag_allowed`, `allowed_in_session`), broadcast blocker (`sdata_ecu_addr_allowed`). |
 | `src/core/telemetry.c` & `include/sdata/telemetry.h` | Telemetry state, fixed-point decoder, `pid_map.ini` parser, built-in `sdata_pid_map_load_universal_autoprobe()`, lock/unlock + 15s cooldown channel revival (`sdata_autoprobe_maybe_revive()`). |
 | `src/core/hmi_native_b0909.c` & `include/sdata/hmi_native_b0909.h` | GUI main-thread `CHmiTimer` (500ms) bridge supporting **B0909** (14 symbols, `CGfxLabel` vtable hook, 3-level `vptr` chain) and **B1203 / CIC.C1A** (11+1 symbols, `CPeerL6StatusbarNormal/Map` `slot[22]/slot[28]` + `sub4[2]` vtable hook + `SStatusbarTimeData` swap, 4-level `vptr` chain, 12B `CListLock`, 24B `CHmiListCellData`), 65s `native_try.lock` boot-guard, zero-overlap `bmw-cic-mmi` coexistence. |
 | `src/core/hmi_profile.c` & `include/sdata/hmi_profile.h` | Streaming `hmi_profile.ini` parser (`arch=b0909|b1203`), alignment/bounds validator (`SDATA_HMI_MAX_OFF=8192`), built-in `B0909-500-0920E-Build84`, `B1009-500-1023AJ-Build100`, `B1203-490-1143A-Build72`, and `B1203-490-1215A-Build105` profiles (incl. optional `CFktIDs`/`CVehicleDynamicEngine` fields). |
@@ -61,7 +61,7 @@ HmiMain (SH-4 QNX 6.3.2)
 | `tools/build.py` | Master build/test runner (`--host`, `--sh4`, `--all`, `--qnx-root` / `QNX_ROOT`). |
 | `tools/verify_sh4_elf.py` | Mandatory SH-4 ELF structure & symbol allowlist auditor (`cfw`, `exec`, `sd_shim`, `sd_core`, `helper`). |
 | `tools/gen_hmi_profile.py` | Pure-Python offline `hmi_profile.ini` generator accepting either `HmiMain` or full 128 MB `fs0.img` (`--verify-b0909`, `--verify-b1203`). |
-| `tools/make_install_usb.py` | Generates one-plug auto-reboot `BMW-CIC-SportData-Install.zip` and `BMW-CIC-SportData-Uninstall.zip` using transient `/tmp/sdata_helper` (`tools/sdata_helper.c`). |
+| `tools/make_install_usb.py` | Generates one-plug auto-reboot `BMW-CIC-SportData-Install.zip` and force-clean `BMW-CIC-SportData-Uninstall.zip` (clears `555` perms, deletes `manifest`/`xml` first, handles `EBUSY` on active `.so`, cleans `hmigen` cache) using transient `/tmp/sdata_helper` (`tools/sdata_helper.c`). |
 | `tools/make_dump_hmimain_usb.py` | Generates strictly read-only `BMW-CIC-Dump-HmiMain-USB.zip` (auto-falls back to `fs0.img` on early IFS2 CIC). |
 | `tools/moip_probe.c` / `make_probe_usb.py` / `pack_win_qnx_kit.py` / `build_qnx630_win.cmd` / `encdec_sh.py` | Standalone bus probe, Windows QNX Momentics 6.3.x kit packer, and BMW `copie_scr.sh` encoder. |
 | `tools/win_remote_hmi_helper/` | Optional Windows C# 5.0 / .NET 4.x x86 helper (`BMW-CIC-RemoteHMI-Helper.exe`) for **E-series CIC + K+DCAN only** using local official NCS Expert + SP-Daten (4 hard locks + 1-line `.MAN` diff). |
@@ -72,7 +72,7 @@ HmiMain (SH-4 QNX 6.3.2)
 ## 2. Hard Invariants & Red Lines (DO NOT VIOLATE)
 
 ### A. Strictly Read-Only Diagnostic Allowlist (`src/core/moip_ro.c`)
-- `sdata_diag_allowed(req, size)` is the **sole gate** before building any diagnostic frame:
+- `allowed_in_session()` checks `sdata_diag_allowed(req, size)` first. Its only additional permission covers the fixed MSS60 measurement block described below. Generic probes and `pid_map.ini` must continue to reject `2C F0`.
   - Allowed: `0x1A` (len 2), `0x21` (len 2), `0x22` (len >= 3, odd), `0x2C 0x10` (even, <= 34 B), `0x2C 0x01|0x03` targeting `F2xx`/`F3xx` only, `0x3E` (`00/80/01/02`, len 2).
   - **Permanently forbidden**: `0x14` (ClearDTC), `0x10/0x11/0x27/0x2E/0x2F/0x30/0x31/0x34–0x37/0x3B/0x85`, and all write/coding/flash/emissions-masking services.
 - `sdata_ecu_addr_allowed(target)` **blocks broadcast addresses `0xDF` and `0xFF`**.
@@ -108,6 +108,17 @@ HmiMain (SH-4 QNX 6.3.2)
 - **Actions**: `572` toggle lang, `573` toggle splitscreen, `574` open top menu, `575..580` top slot (`OFF / WT / OIL / RPM / VOLT / FUEL`), `581` toggle background polling
 - **Models**: `590..594` (5 telemetry lines), `595..598` (4 buttons), `1560..1565` (6 radio options), `1566` (submenu hint)
 - **RHMI OEM Data**: `531` (`vehicle.tankrange`), `532` (`mileage`). **`vehicle.speed` was permanently removed in v7.**
+
+### E92 M3 S65 with MSS60 (v1.1.9)
+
+- Match DME `0x12` on the complete 31-byte `1A 80` reply with part `07854317`, VAR `4A5A`, DIAG `0000` and supplier `56`. Reconfirm after reconnect. The [warm-engine test in #14](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/issues/14#issuecomment-8063622361) covers one European E92 M3. Cold starts, other S65 variants and MSS65 remain unverified.
+- The default map and the unchanged `e9x_m3_e60_m5_s65_s85.ini` candidate allow automatic selection. Preserve active custom rules. Only a confirmed session may reset and define the temporary F0 block on this DME. Avoid concurrent Live Monitor or INPA polling.
+- Keep each acknowledged definition adjacent to its own `21 F0` read. Never share its reply across channels. Decode `5800` as signed big-endian RPM (display range 0–9,000), and `5802` coolant and `581C` oil as `(raw - 2732) / 10` °C. CIC coding and the rev limiter stay unchanged.
+
+### Interface language (v1.1.8)
+
+- Action `572` on row 8 cycles through **简体中文 → English → 繁體中文 → Русский → 简体中文**. Selecting Russian stores `ru` in `/mnt/hbdebug/sdata/lang.cfg`. An upgrade preserves that file. A matching `N62_TUE2` defaults to English only when the file is absent.
+- Verify Cyrillic rendering on the target CIC, then restart and check the saved language. Language selection leaves vehicle coding, diagnostic polling and factory splitscreen focus unchanged.
 
 ### Diagnostic session lifetime (v1.1.2)
 
@@ -175,6 +186,7 @@ HmiMain (SH-4 QNX 6.3.2)
 | `MOIP raw[...]` | One-shot raw diagnostic frame dump for root-causing ZGW / GMTP protocol mismatches. |
 | `DME UDS F150` | F-series read-only `22 F1 50` ECU identification result used to select MSV90/MEVD17/MSD87 rules. |
 | `Fallback to TCP MOIP 1.2` | The native tester registered but engine and gateway probes stayed silent. TCP answered. Recheck engine identification before reporting support. |
+| `MSS60 S65 matched` | The DME identity matched. Check for a separate F0 read for each channel. The match alone does not confirm valid readings. |
 | `DDE7 UDS matched` | A recognized F-series `22 F1 50` index selects standard measurements without KWP blocks or gasoline offsets. |
 | `DDE7 KWP matched` | An E-series Bosch `1A 80` variant and diagnostic index matched. Check `2C1018810547` and `2C100458`. |
 | `N62_TUE2 matched` | A 31-byte DME identity matched. Expect a 55-byte `624000` reply with coolant and RPM only. |

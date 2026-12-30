@@ -54,7 +54,7 @@ static void mock_update_utf8(void *user, uint32_t model_id, const char *utf8)
     (void)user;
     if (model_id >= SD_TEST_MODEL_SLOTS || !utf8) return;
     pthread_mutex_lock(&g_mtx);
-    if (g_hold_range && model_id == SD_MODEL_LINE_FUEL && strstr(utf8, "200 km")) {
+    if (g_hold_range && model_id == SD_MODEL_LINE_FUEL && strstr(utf8, "200 км")) {
         g_range_waiting = 1;
         pthread_cond_signal(&g_range_cond);
         while (g_hold_range) pthread_cond_wait(&g_range_cond, &g_mtx);
@@ -348,8 +348,8 @@ static void test_f18_cds_hsfz_mode(uint16_t hsfz_port, const char *tmpdir)
         char vbuf[128], fbuf[128];
         get_model(SD_MODEL_LINE_VOLT, vbuf, sizeof(vbuf));
         get_model(SD_MODEL_LINE_FUEL, fbuf, sizeof(fbuf));
-        if (strstr(vbuf, "14.5 V") != NULL && strstr(vbuf, "64 km/h") != NULL &&
-            strstr(fbuf, "42.0 L") != NULL && strstr(fbuf, "456 km") != NULL) {
+        if (strstr(vbuf, "14.5 В") != NULL && strstr(vbuf, "64 км/ч") != NULL &&
+            strstr(fbuf, "42.0 л") != NULL && strstr(fbuf, "456 км") != NULL) {
             ok = 1;
             break;
         }
@@ -357,21 +357,21 @@ static void test_f18_cds_hsfz_mode(uint16_t hsfz_port, const char *tmpdir)
     }
     assert(ok == 1);
     get_model(SD_MODEL_LINE_WT, buf, sizeof(buf));
-    assert(strcmp(buf, "冷却水温      86 \xc2\xb0" "C  [就绪]") == 0);
+    assert(strcmp(buf, "Темп. ОЖ  86 \xc2\xb0" "C Готов") == 0);
     get_model(SD_MODEL_LINE_OIL, buf, sizeof(buf));
-    assert(strcmp(buf, "机油温度      93 \xc2\xb0" "C") == 0);
+    assert(strcmp(buf, "Темп. масла      93 \xc2\xb0" "C") == 0);
     get_model(SD_MODEL_LINE_RPM, buf, sizeof(buf));
-    assert(strcmp(buf, "引擎转速      780 rpm") == 0);
+    assert(strcmp(buf, "Обороты          780 об/мин") == 0);
     get_model(SD_MODEL_LINE_VOLT, buf, sizeof(buf));
-    assert(strcmp(buf, "电瓶电压      14.5 V  |  64 km/h") == 0);
+    assert(strcmp(buf, "Напряжение       14.5 В  |  64 км/ч") == 0);
     get_model(SD_MODEL_LINE_FUEL, buf, sizeof(buf));
-    assert(strcmp(buf, "剩余油量      42.0 L  (456 km)") == 0);
+    assert(strcmp(buf, "Топливо   42.0 л (456 км)") == 0);
 
     {
         char split_title[48];
         sdata_native_get_published(top_slot, sizeof(top_slot), &split_en, col1, col2);
         sdata_native_get_published_split_title(split_title, sizeof(split_title));
-        assert(strcmp(split_title, "运动数据 \xc2\xb7 就绪") == 0);
+        assert(strcmp(split_title, "Sport Data") == 0);
     }
     assert(strcmp(top_slot, "86\xc2\xb0" "C") == 0);
     assert(split_en == 1);
@@ -467,11 +467,11 @@ static void test_fseries_mode(uint16_t moip_port, const char *tmpdir, int expect
         get_model(SD_MODEL_LINE_RPM, rbuf, sizeof(rbuf));
         get_model(SD_MODEL_LINE_VOLT, vbuf, sizeof(vbuf));
         get_model(SD_MODEL_LINE_FUEL, fbuf, sizeof(fbuf));
-        if (strcmp(wbuf, "冷却水温      92 \xc2\xb0" "C  [就绪]") == 0 &&
-            strcmp(rbuf, "引擎转速      961 rpm") == 0 &&
-            strcmp(vbuf, "电瓶电压      14.2 V") == 0 &&
-            strcmp(fbuf, "剩余油量      14.8 L") == 0 &&
-            (!expect_oil || strcmp(obuf, "机油温度      88 \xc2\xb0" "C") == 0)) {
+        if (strcmp(wbuf, "Темп. ОЖ  92 \xc2\xb0" "C Готов") == 0 &&
+            strcmp(rbuf, "Обороты          961 об/мин") == 0 &&
+            strcmp(vbuf, "Напряжение       14.2 В") == 0 &&
+            strcmp(fbuf, "Топливо   14.8 л") == 0 &&
+            (!expect_oil || strcmp(obuf, "Темп. масла      88 \xc2\xb0" "C") == 0)) {
             ok = 1;
             break;
         }
@@ -483,18 +483,18 @@ static void test_fseries_mode(uint16_t moip_port, const char *tmpdir, int expect
         /* 保持多轮运行，确保 NRC 0x31 拒绝 2C 01 F3 03 后健康会话绝不被踢断 */
         usleep(500000);
         get_model(SD_MODEL_LINE_WT, buf, sizeof(buf));
-        assert(strcmp(buf, "冷却水温      92 \xc2\xb0" "C  [就绪]") == 0);
+        assert(strcmp(buf, "Темп. ОЖ  92 \xc2\xb0" "C Готов") == 0);
         get_model(SD_MODEL_LINE_OIL, buf, sizeof(buf));
-        assert(strcmp(buf, "机油温度      --") == 0);
+        assert(strcmp(buf, "Темп. масла      --") == 0);
         get_model(SD_MODEL_LINE_RPM, buf, sizeof(buf));
-        assert(strcmp(buf, "引擎转速      961 rpm") == 0);
+        assert(strcmp(buf, "Обороты          961 об/мин") == 0);
         get_model(SD_MODEL_LINE_VOLT, buf, sizeof(buf));
-        assert(strcmp(buf, "电瓶电压      14.2 V") == 0);
+        assert(strcmp(buf, "Напряжение       14.2 В") == 0);
         get_model(SD_MODEL_LINE_FUEL, buf, sizeof(buf));
-        assert(strcmp(buf, "剩余油量      14.8 L") == 0);
+        assert(strcmp(buf, "Топливо   14.8 л") == 0);
     } else {
         get_model(SD_MODEL_LINE_OIL, buf, sizeof(buf));
-        assert(strcmp(buf, "机油温度      88 \xc2\xb0" "C") == 0);
+        assert(strcmp(buf, "Темп. масла      88 \xc2\xb0" "C") == 0);
     }
 
     ops->destroy();
@@ -715,7 +715,7 @@ int main(int argc, char **argv)
     /* 等待 B0909 仿真完成握手 + 4 ECU 探测 + 多轮自动锁存 */
     for (i = 0; i < 80; ++i) {
         get_model(SD_MODEL_LINE_WT, buf, sizeof(buf));
-        if (strcmp(buf, "冷却水温      92 \xc2\xb0" "C  [就绪]") == 0) {
+        if (strcmp(buf, "Темп. ОЖ  92 \xc2\xb0" "C Готов") == 0) {
             got_live = 1;
             break;
         }
@@ -725,31 +725,31 @@ int main(int argc, char **argv)
 
     get_model(SD_MODEL_LINE_WT, buf, sizeof(buf));
     printf("  LINE_0 (WT):    %s\n", buf);
-    assert(strcmp(buf, "冷却水温      92 \xc2\xb0" "C  [就绪]") == 0);
+    assert(strcmp(buf, "Темп. ОЖ  92 \xc2\xb0" "C Готов") == 0);
 
     get_model(SD_MODEL_LINE_OIL, buf, sizeof(buf));
     printf("  LINE_1 (OIL):   %s\n", buf);
-    assert(strcmp(buf, "机油温度      88 \xc2\xb0" "C") == 0);
+    assert(strcmp(buf, "Темп. масла      88 \xc2\xb0" "C") == 0);
 
     get_model(SD_MODEL_LINE_RPM, buf, sizeof(buf));
     printf("  LINE_2 (RPM):   %s\n", buf);
-    assert(strcmp(buf, "引擎转速      961 rpm") == 0);
+    assert(strcmp(buf, "Обороты          961 об/мин") == 0);
 
     get_model(SD_MODEL_LINE_VOLT, buf, sizeof(buf));
     printf("  LINE_3 (VOLT):  %s\n", buf);
-    assert(strcmp(buf, "电瓶电压      14.2 V") == 0);
+    assert(strcmp(buf, "Напряжение       14.2 В") == 0);
 
     get_model(SD_MODEL_LINE_FUEL, buf, sizeof(buf));
     printf("  LINE_4 (FUEL):  %s\n", buf);
-    assert(strcmp(buf, "剩余油量      14.8 L") == 0);
+    assert(strcmp(buf, "Топливо   14.8 л") == 0);
 
     get_model(SD_MODEL_BTN_TOP, buf, sizeof(buf));
     printf("  LINE_5 (TOP):   %s\n", buf);
-    assert(strcmp(buf, "顶栏显示      冷却水温 >") == 0);
+    assert(strcmp(buf, "Верх. строка  Темп. ОЖ >") == 0);
 
     get_model(SD_MODEL_BTN_SPLIT, buf, sizeof(buf));
     printf("  LINE_6 (SPLIT): %s\n", buf);
-    assert(strcmp(buf, "右侧分屏      已开启") == 0);
+    assert(strcmp(buf, "Раздел. экран  Вкл.") == 0);
 
     /* 校验首次正响应已写入 probe_hits.txt */
     snprintf(hits_path, sizeof(hits_path), "%s/probe_hits.txt", argv[2]);
@@ -764,12 +764,12 @@ int main(int argc, char **argv)
         char split_title[48];
         sdata_native_get_published(top_slot, sizeof(top_slot), &split_en, col1, col2);
         sdata_native_get_published_split_title(split_title, sizeof(split_title));
-        assert(strcmp(split_title, "运动数据 \xc2\xb7 就绪") == 0);
+        assert(strcmp(split_title, "Sport Data") == 0);
     }
     assert(strcmp(top_slot, "92\xc2\xb0" "C") == 0);
     assert(split_en == 1);
-    assert(strcmp(col1[0], "92") == 0 && strcmp(col2[0], "\xc2\xb0" "C 水温") == 0);
-    assert(strcmp(col1[4], "14.8") == 0 && strcmp(col2[4], "L 油量") == 0);
+    assert(strcmp(col1[0], "92") == 0 && strcmp(col2[0], "°C ОЖ") == 0);
+    assert(strcmp(col1[4], "14.8") == 0 && strcmp(col2[4], "л топл.") == 0);
 
     /* 模拟点击「顶栏显示 >」打开二级菜单 */
     ops->on_action(SD_ACT_OPEN_TOP_MENU);
@@ -807,7 +807,7 @@ int main(int argc, char **argv)
     sdata_native_get_published(top_slot, sizeof(top_slot), &split_en, col1, col2);
     assert(strcmp(top_slot, "") == 0);
     get_model(SD_MODEL_BTN_TOP, buf, sizeof(buf));
-    assert(strcmp(buf, "顶栏显示      关闭 >") == 0);
+    assert(strcmp(buf, "Верх. строка  Выкл. >") == 0);
 
     /* 切换右侧分屏开关并验证 split_bar.cfg 持久化 */
     snprintf(split_path, sizeof(split_path), "%s/split_bar.cfg", argv[2]);
@@ -816,27 +816,27 @@ int main(int argc, char **argv)
     sdata_native_get_published(top_slot, sizeof(top_slot), &split_en, col1, col2);
     assert(split_en == 0);
     get_model(SD_MODEL_BTN_SPLIT, buf, sizeof(buf));
-    assert(strcmp(buf, "右侧分屏      已关闭") == 0);
+    assert(strcmp(buf, "Раздел. экран  Выкл.") == 0);
 
     ops->on_action(SD_ACT_TOGGLE_SPLIT);
     assert(read_first_byte(split_path) == '1');
     sdata_native_get_published(top_slot, sizeof(top_slot), &split_en, col1, col2);
     assert(split_en == 1);
     get_model(SD_MODEL_BTN_SPLIT, buf, sizeof(buf));
-    assert(strcmp(buf, "右侧分屏      已开启") == 0);
+    assert(strcmp(buf, "Раздел. экран  Вкл.") == 0);
 
     /* 模拟原厂 raDataRequestModel 续航注入并立即刷新 UI */
     ops->on_rhmi_data(SD_DATA_TANKRANGE, "185");
     get_model(SD_MODEL_LINE_FUEL, buf, sizeof(buf));
     printf("  LINE_4 (RHMI):  %s\n", buf);
-    assert(strcmp(buf, "剩余油量      14.8 L  (185 km)") == 0);
+    assert(strcmp(buf, "Топливо   14.8 л (185 км)") == 0);
 
-    /* 简/英/繁三语循环切换闭环测试与 lang.cfg 持久化 */
+    /* Russian / English language cycle and lang.cfg persistence */
     {
         char lang_path[256];
         snprintf(lang_path, sizeof(lang_path), "%s/lang.cfg", argv[2]);
         get_model(SD_MODEL_BTN_LANG, buf, sizeof(buf));
-        assert(strcmp(buf, "界面语言      简体中文 >") == 0);
+        assert(strcmp(buf, "Язык             Русский >") == 0);
 
         ops->on_action(SD_ACT_TOGGLE_LANG);
         assert(read_first_byte(lang_path) == 'e');
@@ -850,32 +850,39 @@ int main(int argc, char **argv)
             char split_title[48];
             sdata_native_get_published(top_slot, sizeof(top_slot), &split_en, col1, col2);
             sdata_native_get_published_split_title(split_title, sizeof(split_title));
-            assert(strcmp(split_title, "Sport Data \xc2\xb7 Ready") == 0);
+            assert(strcmp(split_title, "Sport Data") == 0);
         }
-        assert(strcmp(col2[0], "\xc2\xb0" "C WT") == 0);
+        assert(strcmp(col2[0], "°C ОЖ") == 0);
 
-        /* 第 2 次切换 -> 繁體中文 */
+        ops->on_rhmi_data(SD_DATA_LANGUAGE, "3");
+        sdata_native_get_published(top_slot, sizeof(top_slot), &split_en, col1, col2);
+        assert(strcmp(col2[2], "°C ATF") == 0);
+        ops->on_rhmi_data(SD_DATA_LANGUAGE, "14");
+        sdata_native_get_published(top_slot, sizeof(top_slot), &split_en, col1, col2);
+        assert(strcmp(col2[2], "°C АКПП") == 0);
+
+        /* Second toggle -> Русский. Exercise the real UTF-16 converter as well. */
         ops->on_action(SD_ACT_TOGGLE_LANG);
-        assert(read_first_byte(lang_path) == 't');
+        assert(read_first_byte(lang_path) == 'r');
         get_model(SD_MODEL_LINE_WT, buf, sizeof(buf));
-        assert(strcmp(buf, "冷卻水溫      92 \xc2\xb0" "C  [就緒]") == 0);
+        assert(strstr(buf, "Темп. ОЖ") && strstr(buf, "92 °C") && strstr(buf, "Готов"));
+        get_model(SD_MODEL_LINE_OIL, buf, sizeof(buf));
+        assert(strstr(buf, "Темп. масла"));
         get_model(SD_MODEL_BTN_LANG, buf, sizeof(buf));
-        assert(strcmp(buf, "介面語言      繁體中文 >") == 0);
-        get_model(SD_MODEL_OPT_HINT, buf, sizeof(buf));
-        assert(strstr(buf, "頂部時間旁") != NULL);
+        assert(strstr(buf, "Язык") && strstr(buf, "Русский >"));
         {
-            char split_title[48];
-            sdata_native_get_published(top_slot, sizeof(top_slot), &split_en, col1, col2);
-            sdata_native_get_published_split_title(split_title, sizeof(split_title));
-            assert(strcmp(split_title, "運動數據 \xc2\xb7 就緒") == 0);
+            uint16_t label[128];
+            size_t count = sdata_utf8_to_utf16(buf, label, 128u);
+            assert(count >= 13u && label[0] == 0x042fu && label[1] == 0x0437u);
+            assert(label[count-1] == '>' && label[count] == 0u);
         }
-        assert(strcmp(col2[0], "\xc2\xb0" "C 水溫") == 0);
+        get_model(SD_MODEL_OPT_HINT, buf, sizeof(buf));
+        assert(strstr(buf, "час") && strstr(buf, "BACK"));
+        get_model(SD_MODEL_BTN_BG, buf, sizeof(buf));
+        assert(strstr(buf, "Фоновый опрос"));
+        sdata_native_get_published(top_slot, sizeof(top_slot), &split_en, col1, col2);
+        assert(strstr(col2[0], "ОЖ") && strstr(col2[2], "АКПП"));
 
-        /* 第 3 次切换 -> 回到简体中文 */
-        ops->on_action(SD_ACT_TOGGLE_LANG);
-        assert(read_first_byte(lang_path) == 'z');
-        get_model(SD_MODEL_BTN_LANG, buf, sizeof(buf));
-        assert(strcmp(buf, "界面语言      简体中文 >") == 0);
     }
 
     /* MOIP 优先保护 + CDS 车速回落后仅显示当前速度 */
@@ -889,22 +896,22 @@ int main(int argc, char **argv)
         sdata_native_host_inject_cds(&cds);
         usleep(450000);
         get_model(SD_MODEL_LINE_WT, buf, sizeof(buf));
-        assert(strcmp(buf, "冷却水温      92 \xc2\xb0" "C  [就绪]") == 0);
+        assert(strcmp(buf, "Темп. ОЖ  92 \xc2\xb0" "C Готов") == 0);
         get_model(SD_MODEL_LINE_FUEL, buf, sizeof(buf));
-        assert(strstr(buf, "14.8 L") != NULL);
+        assert(strstr(buf, "14.8 л") != NULL);
         get_model(SD_MODEL_LINE_VOLT, buf, sizeof(buf));
-        assert(strstr(buf, "|  88 km/h") != NULL);
+        assert(strstr(buf, "|  88 км/ч") != NULL);
 
         cds.spd_kmh = 30;
         sdata_native_host_inject_cds(&cds);
         usleep(450000);
         get_model(SD_MODEL_LINE_VOLT, buf, sizeof(buf));
-        assert(strcmp(buf, "电瓶电压      14.2 V  |  30 km/h") == 0);
+        assert(strcmp(buf, "Напряжение       14.2 В  |  30 км/ч") == 0);
     }
 
     ops->destroy();
 
-    /* 预置 lang.cfg="zh-TW\n" 时重启应直接识别为繁體中文（且不影响后续普通 "zh\n"） */
+    /* Legacy Chinese configs start in Russian */
     {
         char lang_path[256];
         FILE *fp;
@@ -921,7 +928,7 @@ int main(int argc, char **argv)
         assert(ops != NULL);
         ops->on_action(SD_ACT_OPEN_TOP_MENU);
         get_model(SD_MODEL_OPT_HINT, buf, sizeof(buf));
-        assert(strstr(buf, "頂部時間旁") != NULL);
+        assert(strstr(buf, "час") != NULL);
         ops->destroy();
 
         fp = fopen(lang_path, "wb");
@@ -932,7 +939,7 @@ int main(int argc, char **argv)
         assert(ops != NULL);
         ops->on_action(SD_ACT_OPEN_TOP_MENU);
         get_model(SD_MODEL_OPT_HINT, buf, sizeof(buf));
-        assert(strstr(buf, "顶部时间旁") != NULL);
+        assert(strstr(buf, "час") != NULL);
         ops->destroy();
     }
 

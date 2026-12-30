@@ -282,7 +282,7 @@ progress() {
   echo "$1" >> "$USB/SD116.TXT"
 }
 
-progress "=== BMW CIC Sport Data v1.1.6 USB Installer SD116 ==="
+progress "=== BMW CIC Sport Data v1.1.11 USB Installer SD116 ==="
 date 2>/dev/null || true
 uname -a 2>/dev/null || true
 echo "USB=$USB"
@@ -359,21 +359,33 @@ for cand in /usr/Hmi/bin/HmiMain /mnt/EFS_RO/Hmi/bin/HmiMain /mnt/EFS_RO/usr/Hmi
   fi
 done
 
-# Early IFS2 units can hide HmiMain. Only use the known pair of live
-# version files if neither the binary nor flash yielded a release banner.
+# QNX ksh varies in its treatment of CRLF. Distinguish a missing optional
+# file from an invalid token so a malformed ID cannot pass as absent.
 read_version() {
-  value=""
-  [ -r "$1" ] || return 1
-  read -r value < "$1" || true
-  echo "${value%[[:cntrl:]]}"
+  [ -e "$1" ] || return 0
+  "$HELPER" version-id "$1" || echo INVALID
 }
 l6=$(read_version /etc/L6Version.txt)
 hb=$(read_version /mnt/hbdata/.version)
+B1003_HB="LxH_A_I09471A_CL34325_asn|4.6.11"
+# The #17 L6 version is accepted only alongside a live Build 51 banner.
+# In particular it cannot use the two-file fallback or be silently given ID 0.
+if [ "$l6" = I10244A ] && { [ "$HMI_BUILD" != "$B1003" ] || [ "$hb" != "$B1003_HB" ]; }; then
+  fail FAIL_B1003_BUILD "I10244A requires a live Build 51 banner and matching hbdata"
+fi
 if [ -z "$HMI_BUILD" ]; then
+  # H09232A alone does not confirm the Build 84 connector on #13.
+  if [ "$l6" = H09232A ]; then
+    fail FAIL_B0909_BUILD "H09232A requires a live HMI banner"
+  fi
+  # Do not overwrite a third-party package (#20) if its HMI is hidden.
+  if [ "$l6" = I09466A ] && [ "$hb" = "LxH_A_E08354A_CL4312|1.11.9" ]; then
+    fail FAIL_B1003_BUILD "unconfirmed Build 51 on nonstandard hbdata"
+  fi
   if [ "$l6" = "H09451A" ] && [ "$hb" = "LxH_A_H09252A_CL13681_asn|3.11.3" ]; then
     HMI_BUILD="B0909-500-0920E-Build84"
     HMI_SOURCE="L6Version+hbdata"
-  elif [ "$l6" = "I09466A" ] && [ "$hb" = "LxH_A_I09471A_CL34325_asn|4.6.11" ]; then
+  elif [ "$l6" = "I09466A" ] && [ "$hb" = "$B1003_HB" ]; then
     HMI_BUILD="$B1003"
     HMI_SOURCE="L6Version+hbdata"
   else
@@ -386,10 +398,11 @@ case "$HMI_BUILD" in
     MANIFEST_SRC="$SRC/SDPlugin_0920E.manifest"
     ;;
   "$B1003")
-    if [ -n "$l6" ] && [ "$l6" != "I09466A" ]; then
+    progress "Build 51 L6=[$l6] hbdata=[$hb]"
+    if [ -n "$l6" ] && [ "$l6" != "I09466A" ] && [ "$l6" != "I10244A" ]; then
       fail FAIL_B1003_BUILD "unexpected L6Version"
     fi
-    if [ -n "$hb" ] && [ "$hb" != "LxH_A_I09471A_CL34325_asn|4.6.11" ]; then
+    if [ -n "$hb" ] && [ "$hb" != "$B1003_HB" ]; then
       fail FAIL_B1003_BUILD "unexpected hbdata version"
     fi
     CONNECTOR_ID=124
@@ -432,7 +445,7 @@ fi
 for mf in "$PLUG"/*/*.manifest /mnt/hbuser/*/ro/Plugins/*/*.manifest; do
   [ -f "$mf" ] || continue
   case "$mf" in
-    "$EFS_DIR/SDPlugin.manifest") ;; # protect an installed ID 124 if identification failed
+    "$EFS_DIR/SDPlugin.manifest") ;; # protect an installed ID 17 or 124 if identification failed
     *"/SDP/"*|*"/SDATA/"*) continue ;;
   esac
   # Inspect every connector, including compact and multiline XML.
@@ -456,6 +469,9 @@ for mf in "$PLUG"/*/*.manifest /mnt/hbuser/*/ro/Plugins/*/*.manifest; do
       MID="${MID#0}"
     done
     if [ "$mf" = "$EFS_DIR/SDPlugin.manifest" ]; then
+      if [ "$MID" = 17 ] && [ "$HMI_BUILD" = unknown ]; then
+        fail FAIL_B0909_BUILD "cannot confirm firmware for installed ID 17"
+      fi
       if [ "$MID" = 124 ] && [ "$CONNECTOR_ID" != 124 ]; then
         fail FAIL_B1003_BUILD "cannot confirm Build 51 for installed ID 124"
       fi
@@ -630,12 +646,12 @@ fi
 """
 
 UNINSTALL_COPIE = r"""#!/bin/ksh
-# BMW CIC Sport Data - clean uninstaller (keeps CarPlay and stock files)
+# BMW CIC Sport Data - force-clean uninstaller (keeps CarPlay and stock files)
 PATH=/bin:/usr/bin:/sbin:/usr/sbin:/opt/bin:/mnt/EFS_RO/bin:/mnt/EFS_RO/usr/bin:/mnt/EFS_RO/sbin:/mnt/EFS_RO/usr/sbin:/mnt/EFS_RO/opt/bin:/proc/boot
 export PATH
 umask 022
 USB=""
-for d in /fs/usb0 /fs/usb1 /fs/usb2; do
+for d in /fs/usb0 /fs/usb1 /fs/usb2 /fs/usb3 /fs/usb4 /mnt/umass*; do
   if [ -f "$d/SDATA_UNINSTALL/uninstall.sh" ]; then
     USB="$d"
     break
@@ -668,9 +684,7 @@ umask 022
 
 USB="$1"
 SRC="$USB/SDATA_UNINSTALL"
-PLUG="/mnt/EFS_RO/Hmi/data/ro/Plugins"
-EFS_DIR="$PLUG/SDP"
-LEGACY_EFS_DIR="$PLUG/SDATA"
+EFS_MNT="/mnt/EFS_RO"
 HDD_DIR="/mnt/hbdebug/sdata"
 EXPORT_DIR="$USB/SDATA_EXPORT"
 HELPER="/tmp/sdata_helper"
@@ -682,23 +696,84 @@ EFS_RW=0
 rm -f "$REBOOT_FLAG" "$HELPER" 2>/dev/null || true
 
 flush() {
-  /bin/sync 2>/dev/null
-  sync 2>/dev/null
+  /bin/sync 2>/dev/null || true
+  sync 2>/dev/null || true
+}
+
+get_efs_dev_from_mount() {
+  _mnt_out=$(mount 2>/dev/null || true)
+  _dev=""
+  _orig_ifs="$IFS"
+  IFS='
+'
+  for _line in $_mnt_out; do
+    case "$_line" in
+      *" on /mnt/EFS_RO "*|*" on /mnt/EFS_RO"|*" on ${EFS_MNT} "*|*" on ${EFS_MNT}")
+        _cand="${_line%% on *}"
+        if [ -n "$_cand" ]; then
+          _dev="$_cand"
+          break
+        fi
+        ;;
+      *" /mnt/EFS_RO "*|*" /mnt/EFS_RO"|*" ${EFS_MNT} "*|*" ${EFS_MNT}")
+        IFS="$_orig_ifs"
+        for _tok in $_line; do
+          case "$_tok" in
+            /dev/*) _dev="$_tok"; break ;;
+          esac
+        done
+        IFS='
+'
+        [ -n "$_dev" ] && break
+        ;;
+    esac
+  done
+  IFS="$_orig_ifs"
+  echo "$_dev"
 }
 
 remount_rw() {
-  mount -uw /mnt/EFS_RO 2>/dev/null && return 0
-  mount -u -o rw /mnt/EFS_RO 2>/dev/null && return 0
-  mount -uw -o noatime /mnt/EFS_RO 2>/dev/null && return 0
-  mount -u -w /dev/fs0p3 /mnt/EFS_RO 2>/dev/null && return 0
+  if [ "$EFS_RW" -eq 1 ]; then
+    return 0
+  fi
+  echo "INFO: attempting remount_rw on $EFS_MNT"
+  _err=$(mount -uw /mnt/EFS_RO 2>&1) && { EFS_RW=1; echo "INFO: remount_rw OK (mount -uw $EFS_MNT)"; return 0; }
+  echo "WARN: mount -uw $EFS_MNT failed: $_err"
+  _err=$(mount -u -o rw /mnt/EFS_RO 2>&1) && { EFS_RW=1; echo "INFO: remount_rw OK (mount -u -o rw $EFS_MNT)"; return 0; }
+  echo "WARN: mount -u -o rw $EFS_MNT failed: $_err"
+  _err=$(mount -uw -o noatime /mnt/EFS_RO 2>&1) && { EFS_RW=1; echo "INFO: remount_rw OK (mount -uw -o noatime $EFS_MNT)"; return 0; }
+  echo "WARN: mount -uw -o noatime $EFS_MNT failed: $_err"
+  _err=$(mount -u -w /dev/fs0p3 /mnt/EFS_RO 2>&1) && { EFS_RW=1; echo "INFO: remount_rw OK (mount -u -w /dev/fs0p3 $EFS_MNT)"; return 0; }
+  echo "WARN: mount -u -w /dev/fs0p3 $EFS_MNT failed: $_err"
+  _efs_dev=$(get_efs_dev_from_mount)
+  if [ -n "$_efs_dev" ]; then
+    echo "INFO: parsed EFS device from mount: $_efs_dev"
+    _err=$(mount -u -w "$_efs_dev" /mnt/EFS_RO 2>&1) && { EFS_RW=1; echo "INFO: remount_rw OK (mount -u -w $_efs_dev $EFS_MNT)"; return 0; }
+    echo "WARN: mount -u -w $_efs_dev $EFS_MNT failed: $_err"
+  else
+    echo "WARN: could not parse EFS device from mount output"
+  fi
   return 1
 }
 
 remount_ro() {
-  mount -ur /mnt/EFS_RO 2>/dev/null && return 0
-  mount -u -o ro /mnt/EFS_RO 2>/dev/null && return 0
-  mount -ur -o noatime /mnt/EFS_RO 2>/dev/null && return 0
-  mount -u -r /dev/fs0p3 /mnt/EFS_RO 2>/dev/null && return 0
+  if [ "$EFS_RW" -eq 0 ]; then
+    return 0
+  fi
+  echo "INFO: attempting remount_ro on $EFS_MNT"
+  _err=$(mount -ur /mnt/EFS_RO 2>&1) && { EFS_RW=0; echo "INFO: remount_ro OK (mount -ur $EFS_MNT)"; return 0; }
+  echo "WARN: mount -ur $EFS_MNT failed: $_err"
+  _err=$(mount -u -o ro /mnt/EFS_RO 2>&1) && { EFS_RW=0; echo "INFO: remount_ro OK (mount -u -o ro $EFS_MNT)"; return 0; }
+  echo "WARN: mount -u -o ro $EFS_MNT failed: $_err"
+  _err=$(mount -ur -o noatime /mnt/EFS_RO 2>&1) && { EFS_RW=0; echo "INFO: remount_ro OK (mount -ur -o noatime $EFS_MNT)"; return 0; }
+  echo "WARN: mount -ur -o noatime $EFS_MNT failed: $_err"
+  _err=$(mount -u -r /dev/fs0p3 /mnt/EFS_RO 2>&1) && { EFS_RW=0; echo "INFO: remount_ro OK (mount -u -r /dev/fs0p3 $EFS_MNT)"; return 0; }
+  echo "WARN: mount -u -r /dev/fs0p3 $EFS_MNT failed: $_err"
+  _efs_dev=$(get_efs_dev_from_mount)
+  if [ -n "$_efs_dev" ]; then
+    _err=$(mount -u -r "$_efs_dev" /mnt/EFS_RO 2>&1) && { EFS_RW=0; echo "INFO: remount_ro OK (mount -u -r $_efs_dev $EFS_MNT)"; return 0; }
+    echo "WARN: mount -u -r $_efs_dev $EFS_MNT failed: $_err"
+  fi
   return 1
 }
 
@@ -707,7 +782,7 @@ cleanup() {
   if [ "$EFS_RW" -eq 1 ]; then
     sleep 1 2>/dev/null || true
     if remount_ro; then
-      EFS_RW=0
+      echo "INFO: cleanup restored $EFS_MNT to RO"
     else
       echo "WARN: cleanup remount_ro failed"
     fi
@@ -724,9 +799,146 @@ fail() {
   exit 1
 }
 
-echo "=== BMW CIC Sport Data Clean Uninstaller ==="
+is_protected_name() {
+  case "$1" in
+    CPL|AAP|A4AApp|PIM|TerminalUIApp) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+is_sportdata_dir() {
+  _d="$1"
+  _b="$2"
+  case "$_b" in
+    SDP|SDATA|SportData) return 0 ;;
+  esac
+  if [ -e "$_d/SDPlugin.manifest" ] || [ -e "$_d/SDPlugin.so" ] || [ -e "$_d/SDPlugin.xml" ]; then
+    return 0
+  fi
+  return 1
+}
+
+safe_remove_plugin_dir() {
+  _dir="$1"
+  [ -d "$_dir" ] || return 0
+  _base="${_dir##*/}"
+
+  if is_protected_name "$_base"; then
+    echo "PROTECTED: skipping $_dir"
+    return 0
+  fi
+
+  is_sportdata_dir "$_dir" "$_base" || return 0
+
+  echo "FOUND SportData plugin dir: $_dir"
+  ls -la "$_dir" 2>/dev/null || true
+
+  case "$_dir" in
+    "/mnt/EFS_RO/"*|"/usr/Hmi/data/ro/Plugins/"*)
+      if [ "$EFS_RW" -eq 0 ] && [ -d "$EFS_MNT" ]; then
+        remount_rw || {
+          echo "ERROR: cannot remount $EFS_MNT RW for $_dir"
+          return 1
+        }
+      fi
+      ;;
+  esac
+
+  # Step 1: clear read-only 555 permissions on dir and children
+  chmod 777 "$_dir" 2>/dev/null || true
+  for _item in "$_dir"/* "$_dir"/.*; do
+    _ib="${_item##*/}"
+    case "$_ib" in
+      "."|".."|"*") continue ;;
+    esac
+    [ -e "$_item" ] || continue
+    chmod 666 "$_item" 2>/dev/null || true
+  done
+
+  # Step 2: prioritize deleting manifest and xml (never mmap-locked by HmiMain)
+  for _pri in SDPlugin.manifest SDPlugin.xml; do
+    if [ -e "$_dir/$_pri" ]; then
+      rm -f "$_dir/$_pri" 2>/dev/null || true
+      if [ ! -e "$_dir/$_pri" ]; then
+        CHANGED=1
+        echo "REMOVED: $_dir/$_pri"
+      else
+        echo "WARN: failed to remove $_dir/$_pri"
+      fi
+    fi
+  done
+
+  # Step 3: remove SDPlugin.so and remaining files (handle EBUSY gracefully)
+  _so_busy=0
+  for _item in "$_dir"/* "$_dir"/.*; do
+    _ib="${_item##*/}"
+    case "$_ib" in
+      "."|".."|"*") continue ;;
+    esac
+    [ -e "$_item" ] || [ -L "$_item" ] || continue
+    if [ -d "$_item" ] && [ ! -L "$_item" ]; then
+      rm -rf "$_item" 2>/dev/null || true
+      if [ ! -e "$_item" ]; then
+        CHANGED=1
+        echo "REMOVED_SUBDIR: $_item"
+      else
+        echo "WARN: failed to remove subdir $_item"
+      fi
+      continue
+    fi
+    _rm_err=$(rm -f "$_item" 2>&1) || true
+    if [ ! -e "$_item" ] && [ ! -L "$_item" ]; then
+      CHANGED=1
+      echo "REMOVED: $_item"
+    else
+      if [ "$_ib" = "SDPlugin.so" ]; then
+        _so_busy=1
+        echo "WARN: rm -f $_item busy/failed: $_rm_err"
+        if mv -f "$_item" "$_dir/.SDPlugin.so.del" 2>/dev/null; then
+          CHANGED=1
+          echo "MOVED: $_item -> $_dir/.SDPlugin.so.del"
+        fi
+        echo "WARN: SDPlugin.so busy (manifest removed; reboot clears menu; plug USB once more to remove leftover .so)"
+      else
+        echo "WARN: rm -f $_item failed: $_rm_err"
+      fi
+    fi
+  done
+
+  # Step 4: remove directory shell if possible
+  if rmdir "$_dir" 2>/dev/null; then
+    CHANGED=1
+    echo "REMOVED_DIR: $_dir"
+  elif [ "$_so_busy" -eq 0 ]; then
+    rm -rf "$_dir" 2>/dev/null || true
+    if [ ! -d "$_dir" ]; then
+      CHANGED=1
+      echo "REMOVED_DIR: $_dir"
+    else
+      echo "WARN: leftover dir remains: $_dir"
+      ls -la "$_dir" 2>/dev/null || true
+    fi
+  else
+    echo "INFO: leftover shell kept for busy .so (safe to reboot): $_dir"
+    ls -la "$_dir" 2>/dev/null || true
+  fi
+  return 0
+}
+
+echo "=== BMW CIC Sport Data Force-Clean Uninstaller ==="
 date 2>/dev/null || true
 uname -a 2>/dev/null || true
+echo "USB=$USB"
+echo "--- mount ---"
+mount 2>/dev/null || true
+echo "--- df -k ---"
+df -k 2>/dev/null || df 2>/dev/null || true
+echo "--- diag: /usr/Hmi/data/ro/Plugins ---"
+ls -la /usr/Hmi/data/ro/Plugins 2>/dev/null || echo "(not present)"
+echo "--- diag: /mnt/EFS_RO/Hmi/data/ro/Plugins ---"
+ls -la /mnt/EFS_RO/Hmi/data/ro/Plugins 2>/dev/null || echo "(not present)"
+echo "--- diag: /mnt/hbdebug ---"
+ls -la /mnt/hbdebug 2>/dev/null || echo "(not present)"
 
 if [ -s "$SRC/sdata_helper" ]; then
   if cp "$SRC/sdata_helper" "$HELPER" 2>/dev/null && chmod 755 "$HELPER" 2>/dev/null && "$HELPER" ping >/dev/null 2>&1 && "$HELPER" verify "$HELPER" "$SRC/sdata_helper" >/dev/null 2>&1; then
@@ -741,7 +953,7 @@ fi
 # 1. Backup logs & configs to USB before removing
 if [ -d "$HDD_DIR" ]; then
   [ -d "$EXPORT_DIR" ] || mkdir "$EXPORT_DIR" 2>/dev/null || true
-  for f in probe_hits.txt sdata.log shim.log top_bar.cfg split_bar.cfg poll_bg.cfg top_temp.cfg lang.cfg pid_map.ini hmi_profile.ini; do
+  for f in probe_hits.txt sdata.log shim.log native_try.lock top_bar.cfg split_bar.cfg poll_bg.cfg top_temp.cfg lang.cfg pid_map.ini hmi_profile.ini; do
     if [ -f "$HDD_DIR/$f" ]; then
       cp "$HDD_DIR/$f" "$EXPORT_DIR/$f" 2>/dev/null || true
       echo "EXPORTED: $f"
@@ -749,69 +961,75 @@ if [ -d "$HDD_DIR" ]; then
   done
 fi
 
-# 2. Remove only Plugins/SDP and legacy Plugins/SDATA (never touches Plugins/CPL or Plugins/AAP)
-if [ -d "$EFS_DIR" ] || [ -d "$LEGACY_EFS_DIR" ]; then
-  remount_rw || fail "FAIL_REMOUNT_RW" "cannot remount /mnt/EFS_RO read-write"
-  EFS_RW=1
-  if [ -d "$EFS_DIR" ]; then
-    rm -rf "$EFS_DIR" || fail "FAIL_REMOVE_EFS" "failed to remove $EFS_DIR"
-    CHANGED=1
-    echo "REMOVED: $EFS_DIR"
-  fi
-  if [ -d "$LEGACY_EFS_DIR" ]; then
-    rm -rf "$LEGACY_EFS_DIR" || fail "FAIL_REMOVE_EFS" "failed to remove $LEGACY_EFS_DIR"
-    CHANGED=1
-    echo "REMOVED: $LEGACY_EFS_DIR"
-  fi
-  flush
-  if remount_ro; then
-    EFS_RW=0
-  else
-    echo "WARN: remount_ro returned non-zero (cleanup will retry)"
-  fi
-fi
-
-# 3. Clean alternate region plugin dirs
-for ALT in /mnt/hbuser/*/ro/Plugins; do
-  if [ -d "$ALT/SDP" ]; then
-    if rm -rf "$ALT/SDP"; then
-      CHANGED=1
-      echo "REMOVED: $ALT/SDP"
-    else
-      echo "WARN: failed to remove $ALT/SDP"
-    fi
-  fi
-  if [ -d "$ALT/SDATA" ]; then
-    if rm -rf "$ALT/SDATA"; then
-      CHANGED=1
-      echo "REMOVED: $ALT/SDATA"
-    else
-      echo "WARN: failed to remove $ALT/SDATA"
-    fi
-  fi
+# 2. Scan all known plugin roots and safely remove SportData dirs
+REMOUNT_FAILED=0
+for ROOT_PLUG in \
+  /mnt/EFS_RO/Hmi/data/ro/Plugins \
+  /usr/Hmi/data/ro/Plugins \
+  /mnt/hbuser/*/ro/Plugins \
+  /mnt/hbuser/Hmi/data/ro/Plugins \
+  /mnt/hbdata/Hmi/data/ro/Plugins; do
+  [ -d "$ROOT_PLUG" ] || continue
+  for CAND in "$ROOT_PLUG"/*; do
+    [ -d "$CAND" ] || continue
+    safe_remove_plugin_dir "$CAND" || REMOUNT_FAILED=1
+  done
 done
 
-# 4. Remove only /mnt/hbdebug/sdata (never touches /mnt/hbdebug/cpl)
-if [ -d "$HDD_DIR" ]; then
-  rm -rf "$HDD_DIR" || fail "FAIL_REMOVE_HDD" "failed to remove $HDD_DIR"
-  CHANGED=1
-  echo "REMOVED: $HDD_DIR"
+# 3. Restore EFS_RO to read-only promptly after plugin cleanup
+flush
+if [ "$EFS_RW" -eq 1 ]; then
+  remount_ro || echo "WARN: remount_ro returned non-zero (cleanup will retry)"
 fi
 
-if [ "$EFS_RW" -eq 1 ]; then
-  sleep 1 2>/dev/null || true
-  if remount_ro; then
-    EFS_RW=0
-  else
-    echo "WARN: remount_ro retry failed before reboot gate"
+# 4. Remove /mnt/hbdebug/sdata (never touches /mnt/hbdebug/cpl)
+if [ -d "$HDD_DIR" ]; then
+  chmod 777 "$HDD_DIR" 2>/dev/null || true
+  for _item in "$HDD_DIR"/* "$HDD_DIR"/.*; do
+    _ib="${_item##*/}"
+    case "$_ib" in
+      "."|".."|"*") continue ;;
+    esac
+    [ -e "$_item" ] || continue
+    chmod 666 "$_item" 2>/dev/null || true
+  done
+  rm -rf "$HDD_DIR" || echo "WARN: failed to remove $HDD_DIR"
+  if [ ! -d "$HDD_DIR" ]; then
+    CHANGED=1
+    echo "REMOVED: $HDD_DIR"
   fi
 fi
 
-if [ -d "$PLUG/CPL" ]; then
+# 5. Remove SportData-only cache files in /usr/Hmi/data/rw/hmigen
+HMIGEN_DIR="/usr/Hmi/data/rw/hmigen"
+if [ -d "$HMIGEN_DIR" ]; then
+  for _cf in "$HMIGEN_DIR"/*SDPlugin* "$HMIGEN_DIR"/*SportData*; do
+    [ -e "$_cf" ] || [ -L "$_cf" ] || continue
+    rm -f "$_cf" 2>/dev/null || true
+    if [ ! -e "$_cf" ] && [ ! -L "$_cf" ]; then
+      CHANGED=1
+      echo "REMOVED_CACHE: $_cf"
+    else
+      echo "WARN: failed to remove cache $_cf"
+    fi
+  done
+fi
+
+# 6. Final RO check and protected plugin verification
+if [ "$EFS_RW" -eq 1 ]; then
+  sleep 1 2>/dev/null || true
+  remount_ro || echo "WARN: remount_ro retry failed before reboot gate"
+fi
+
+if [ -d /mnt/EFS_RO/Hmi/data/ro/Plugins/CPL ] || [ -d /usr/Hmi/data/ro/Plugins/CPL ]; then
   echo "VERIFIED: CarPlay Plugins/CPL untouched"
 fi
-if [ -d "$PLUG/AAP" ]; then
+if [ -d /mnt/EFS_RO/Hmi/data/ro/Plugins/AAP ] || [ -d /usr/Hmi/data/ro/Plugins/AAP ]; then
   echo "VERIFIED: Android Auto Plugins/AAP untouched"
+fi
+
+if [ "$REMOUNT_FAILED" -eq 1 ] && [ "$CHANGED" -eq 0 ]; then
+  fail "FAIL_REMOUNT_RW" "cannot remount /mnt/EFS_RO read-write; please send SDATA_UNINSTALL.log"
 fi
 
 echo "OK" > "$USB/DONE"
@@ -834,8 +1052,68 @@ else
 fi
 """
 
-README_INSTALL = """BMW CIC Sport Data v1.1.6
+README_INSTALL = """BMW CIC Sport Data v1.1.11
+Standard package only. Keep third-party bundles on their original installation path.
+For #13 this version retries DDE7 identification and reconnects after a sustained dropout.
+On standard installations it also retries the session when a previously working Siemens 224000 block
+fails for three rounds while the cluster remains responsive. No PID changes are needed.
+Only one recovery attempt is allowed per 30 seconds. These fixes were simulated offline.
+
+仅供标准安装。第三方整合版请勿覆盖。DDE7 启动识别迟到时重新识别。仪表仍有应答时，
+此前正常的 DDE7 读数或 Siemens 224000 三项读数连续丢失会触发受限重连。无需改 PID。
+每 30 秒最多尝试一次这类恢复。已做离线模拟，仍需实车验证。
 ==========================
+
+[B1003-500-0947B Build 51 · #10 / #17]
+修正版本文件首尾空白和 CRLF 换行导致的识别失败。I09466A 沿用已有匹配规则。
+I10244A 还需同时确认实机 Build 51 和 hbdata LxH_A_I09471A_CL34325_asn|4.6.11。
+本机型沿用 ID 124，仅支持主页。遇到 FAIL_B1003_BUILD 请保留日志，不要强改版本或 ID。
+第三方整合包请先向其维护者确认兼容性，不要直接覆盖。
+
+The installer now handles padding and CRLF in version files. Existing I09466A rules
+stay in place. I10244A needs both a live Build 51 banner and the exact hbdata version
+above. Build 51 uses ID 124 for the main page only. If you see FAIL_B1003_BUILD,
+keep the logs and leave the IDs alone. Check compatibility with your maintainer
+before updating a third-party integration.
+
+[Русский · 8,8″ · #11]
+На главном экране сокращены четыре строки. Статус прогрева и запас хода теперь
+занимают меньше места. «Нет проф.» означает, что для верхней строки и разделённого
+экрана нет подходящего профиля. На B1107 Build 11 показания доступны на главном экране.
+Обновление с v1.1.8 или v1.1.9 не требует удаления. Выбранный язык сохранится.
+
+俄语主页为水温状态和续航留出更多空间，缩短了顶栏和分屏缺少配置时的提示。
+v1.1.8 和 v1.1.9 可直接覆盖，保留语言选择。B1107 Build 11 默认只使用主页。
+The Russian main page uses shorter rows for coolant, range and both profile notices.
+Upgrade directly from v1.1.8 or v1.1.9 to keep your language setting.
+
+[E92 M3 · S65 / MSS60]
+保留 #14 车主实测的转速、水温和机油温度读法。匹配该发动机电脑后自动启用。
+可从 v1.1.8 和 v1.1.8-I14T1 直接覆盖，保留默认 pid_map.ini 即可。原 S65/S85 候选模板也能自动切换。
+手动修改的有效规则优先。不要同时用 Live Monitor、INPA 等软件采集，以免争用临时测量块。
+车主已验证暖机工况，冷启动和其他 MSS60 版本尚待确认。S85/MSS65 仍使用原有候选规则。
+
+The matching E92 M3 now reads RPM, coolant temperature and engine oil temperature automatically.
+Upgrade in place from v1.1.8 or v1.1.8-I14T1. Keep the default pid_map.ini or the unmodified
+S65/S85 template. Edited active rules take priority. Stop other diagnostic clients such as
+Live Monitor and INPA before polling. The owner tested a warm engine. Cold starts, other
+MSS60 variants and S85/MSS65 remain unconfirmed.
+
+[Русский]
+Откройте «Информация об автомобиле» → Sport Data. Выберите восьмую строку и нажимайте
+на контроллер iDrive, пока не появится «Русский». Если сейчас выбран English, нажмите
+дважды. Даже если вместо букв видны квадраты, выберите ту же строку ещё раз.
+Выбор сохраняется после перезапуска. Язык самого CIC менять не нужно.
+
+Для установки скопируйте copie_scr.sh и папку SDATA целиком в корень чистой флешки
+FAT32. Припаркуйтесь, обеспечьте стабильное питание, дождитесь полной загрузки CIC
+и вставьте флешку в USB-разъём в бардачке. Дождитесь перезапуска и извлеките флешку.
+Можно обновиться с v1.1.8, v1.1.8-I14T1 или Test1 для E70 N62_TUE2 без предварительного удаления.
+Для отображения русских букв нужна поддержка кириллицы в CIC.
+
+第 8 行可切换俄语，重启后保留选择。车机需支持西里尔字母。原车系统语言不变。
+Select row 8 to cycle through the languages. From English, press twice for Русский.
+Your choice survives restarts. The CIC font must support Cyrillic.
 
 开启 Sport Data 的右侧分屏后，支持改名的原车「分屏显示内容」菜单会把「旅程电脑」
 这一项显示为 Sport Data。右侧标题保留原车「旅程电脑」。首次打开或菜单仍显示原名时，
@@ -865,7 +1143,7 @@ For overseas F10s (#3 and #4), a silent native connection now triggers a local T
 retry. Recognized F-series diesels use standard readouts. Supported E-series DDE7
 variants, including X1 E84 20d, use their own measurement blocks. RPM stays on screen.
 Matching E70 X5 4.8i N62_TUE2 units report coolant and RPM. Oil stays blank.
-If the text looks like boxes, switch to English on row 8. Use the main page on
+If the text looks like boxes, select Русский or English on row 8. Use the main page on
 firmware without a supported native layout. Active custom PID rules take priority.
 
 E61 525d（#9）使用默认设置即可自动匹配相应的 M57 DDE606 硬件。
@@ -879,22 +1157,22 @@ Missing readings show --. If needed, export sdata.log and probe_hits.txt after t
 
 将同一包的 copie_scr.sh 和整个 SDATA 文件夹直接复制到空白 FAT32 U 盘根目录。
 停好车并等 CIC 完全启动，再插入手套箱 USB 口。保持供电，等写入和重启完成再拔盘。
-可从通用版 v1.1.3、v1.1.4、v1.1.5（含 Hotfix 1）以及 RightFocus-Test3 或 Recovery-Test1/2 直接覆盖升级。
-v1.1.6 会在 U 盘根目录的 SD116.TXT 追加每次运行记录。
+可从通用版 v1.1.3 至 v1.1.10（含 v1.1.5 Hotfix 1）、v1.1.8-I14T1、E70 N62_TUE2 Test1 以及 RightFocus-Test3 或 Recovery-Test1/2 直接覆盖升级。
+v1.1.11 会在 U 盘根目录的 SD116.TXT 追加每次运行记录。
 请从最后一段 SD116 START 看起。
   INSTALLED_REBOOTING    文件已更新，准备重启。重启后检查分屏。
   UP_TO_DATE_NO_REBOOT   本次检查文件一致，无需重启。上一段可能记录了刚完成的更新。
   NO_REBOOT_FLAG         检测到 SDATA/noreboot.off，已按设置跳过重启。
   FAIL_LAYOUT            同盘缺少匹配的 SDATA/install.sh，请重新完整解压。
-  FAIL_MULTIPLE_USB      同时发现多个 v1.1.6 安装盘，请只接一个。
+  FAIL_MULTIPLE_USB      同时发现多个 SD116 安装盘，请只接一个。
   FAIL_USB_WRITE         请检查 U 盘是否可写及剩余空间。
   FAIL_MISSING_*         文件缺失或为空，请重新完整解压。
   FAIL_HELPER            校验程序复制或自检失败，已停止更新。
   其他 FAIL 或 WARN       保留 SD116.TXT、SDATA_INSTALL.log 和 DONE 排查。
 没有新记录时，检查根目录、U 盘格式、可写性和手套箱 USB 口。
 
-Install directly over the standard v1.1.3, v1.1.4, v1.1.5 (including Hotfix 1),
-RightFocus-Test3 or Recovery-Test1/2. Use the complete package from one ZIP.
+Install directly over standard v1.1.3 through v1.1.10 (including v1.1.5 Hotfix 1),
+v1.1.8-I14T1, E70 N62_TUE2 Test1, RightFocus-Test3 or Recovery-Test1/2. Use the complete package from one ZIP.
 Check the last SD116 START block in SD116.TXT. INSTALLED_REBOOTING means an update was
 applied. UP_TO_DATE_NO_REBOOT means the files already matched on this pass. Check earlier
 blocks after a restart. For a failure, keep SD116.TXT, SDATA_INSTALL.log and DONE if present.
@@ -906,7 +1184,9 @@ If no new record appears, check the USB root, format, write access and glovebox 
 - Prerequisite: CIC coding must have REMOTE_HMI = aktiv (same as bmw-cic-mmi CarPlay).
 - Universal across CIC firmware versions (C08..C1A):
   * Copy all three manifests. The installer selects MOST ID 17 on B0909-500-0920E Build 84,
-    ID 124 on B1003-500-0947B Build 51 and ID 0 on other or unknown builds.
+    ID 124 on B1003-500-0947B Build 51 and normally ID 0 on other builds.
+    If the build is unknown with H09232A or an existing ID 17, the installer stops
+    with FAIL_B0909_BUILD. Keep the log and leave the connector unchanged.
     Build 51 uses the Sport Data main page only. Its stock clock and split pane stay in place.
     Upgrades on this build preserve hmi_profile.ini and native_try.lock.
   * Status-bar clock slot & Splitscreen auto-match hmi_profile.ini (built-in: B0909/CIC.C0D, B1009/K10234C, B1203 Build 72 & Build 105).
@@ -935,7 +1215,7 @@ If no new record appears, check the USB root, format, write access and glovebox 
   the selected file is missing or incorrect. FAIL_B1003_BUILD indicates inconsistent firmware data
   or an unconfirmed ID 124 upgrade. FAIL_B1003_LAYOUT indicates a nonstandard plugin layout.
   These checks stop installation before changing any installed plugin.
-- Language toggle (简体中文 / English / 繁體中文) built into the main page (persists to lang.cfg).
+- Language toggle (简体中文 / English / 繁體中文 / Русский) built into the main page (persists to lang.cfg).
 
 Install steps:
 1. Copy copie_scr.sh and the complete SDATA directory to the root of a clean FAT32 USB drive.
@@ -951,7 +1231,8 @@ Install steps:
 - 前置条件：CIC 编码需为 REMOTE_HMI = aktiv（与 bmw-cic-mmi CarPlay 相同）。
 - 全系 CIC 通用（C08~C1A）：
   * 请将三份 manifest 一起复制到 U 盘。安装时自动匹配 MOST 连接器。B0909-500-0920E Build 84 用 17，
-    B1003-500-0947B Build 51 用 124，其他版本及识别不到的版本用 0。
+    B1003-500-0947B Build 51 用 124，其余通常用 0。
+    H09232A 或已有 ID 17 且无法确认主机版本时，安装会停在 FAIL_B0909_BUILD，请保留日志。
     该 Build 51 仅启用 Sport Data 主页面，保留原车顶栏和分屏，升级时保留 hmi_profile.ini 和 native_try.lock。
   * 顶部时间旁框与右侧分屏通过 11 符号指纹动态匹配 hmi_profile.ini（内置实车已验 B0909/CIC.C0D、B1009/K10234C、B1203 Build 72 与 Build 105）。
     无法匹配固件时保留原车顶栏和分屏。
@@ -975,7 +1256,7 @@ Install steps:
   FAIL_ID17_IN_USE 或 FAIL_ID124_IN_USE 表示连接器冲突，FAIL_MANIFEST_ID 表示所选配置缺失或 ID 不符。
   FAIL_B1003_BUILD 表示版本信息冲突或无法确认原有 ID 124 适用，FAIL_B1003_LAYOUT 表示插件目录结构不兼容。
   遇到这些情况，安装器都会在改动车机插件前停止。
-- 主页面内置「界面语言」按钮，支持简体中文 / English / 繁體中文 三语一键循环切换并持久化。
+- 主页面内置「界面语言」按钮，支持简体中文 / English / 繁體中文 / Русский 四语一键循环切换并持久化。
 
 安装步骤：
 1. 将 copie_scr.sh 和整个 SDATA 文件夹复制到 FAT32 格式 U 盘根目录。
@@ -988,21 +1269,32 @@ Install steps:
 License: MITNC-NC-1.0 (Non-Commercial, see LICENSE)
 """
 
-README_UNINSTALL = """BMW CIC Sport Data - Clean Uninstaller / 独立一键无损卸载包
-===========================================================
+README_UNINSTALL = """BMW CIC Sport Data - Force-Clean Uninstaller / 超强效一键无损卸载包
+================================================================
 
 [EN]
+Force-clean uninstaller that also removes residual "Core missing: /mnt/hbdebug/sdata" menus:
 1. Copy all files in this folder to the root of a FAT32 USB drive.
 2. Turn ignition ON, let CIC boot, insert into the GLOVEBOX USB port (~15 seconds).
-3. Logs/configs are backed up to SDATA_EXPORT/, DONE is set to OK, and CIC automatically reboots
-   (if already clean, reboot is skipped to prevent loops; place noreboot.off in SDATA_UNINSTALL/ to disable).
-   Never touches CarPlay (Plugins/CPL, /mnt/hbdebug/cpl) or stock BMW files.
+3. Clears read-only 555 permissions, prioritizes removing SDPlugin.manifest and SDPlugin.xml,
+   handles EBUSY on SDPlugin.so held open by HmiMain (manifest removed so the menu disappears
+   after reboot; plug the USB once more after reboot to clear any leftover .so shell), removes
+   /mnt/hbdebug/sdata and SportData-only hmigen cache files, backs up logs/configs to
+   SDATA_EXPORT/, writes DONE (OK), and automatically reboots CIC (skips reboot when already
+   clean to prevent loops; place noreboot.off in SDATA_UNINSTALL/ to disable).
+4. Never touches CarPlay (CPL), Android Auto (AAP), A4AApp, PIM, TerminalUIApp, or stock files.
 
 [中文]
-1. 将本目录下所有文件拷贝到 FAT32 格式 U 盘根目录。
+超强效一键无损卸载包（专治旧版卸载或误删硬盘后出现的「Core missing: /mnt/hbdebug/sdata」残留菜单）：
+1. 将本目录下所有文件解压拷贝到 FAT32 格式 U 盘根目录。
 2. 车辆通电启动 CIC 后插入手套箱 USB 口，等待约 15 秒。
-3. 原日志与配置自动备份至 SDATA_EXPORT/、写入 DONE (OK) 后 CIC 会自动重启（已卸载干净时自动跳过重启防循环；
-   可在 SDATA_UNINSTALL/ 放置空文件 noreboot.off 关闭自动重启），绝不触碰 CarPlay 或任何原厂文件。
+3. 自动解除 555 只读权限位，优先删除 SDPlugin.manifest 与 SDPlugin.xml（重启后残留菜单立即消失）；
+   若运行中的 HmiMain 正在占用 SDPlugin.so（报 EBUSY），绝不中断，会先删 manifest 并尝试重命名残留 .so，
+   自动重启后再插一次同一个 U 盘即可把残留空壳彻底清净；同时清理 /mnt/hbdebug/sdata 与 hmigen 缓存。
+4. 原日志与配置自动备份至 SDATA_EXPORT/、写入 DONE (OK) 后 CIC 会自动重启（已卸载干净时自动跳过重启防循环；
+   可在 SDATA_UNINSTALL/ 放置空文件 noreboot.off 关闭自动重启），绝不触碰 CarPlay (CPL)、Android Auto (AAP)、
+   A4AApp、PIM、TerminalUIApp 或任何原厂文件。
+5. 若重启后仍有异常，请将 U 盘根目录生成的 SDATA_UNINSTALL.log 发回排查（含完整 mount/df/Plugins 诊断）。
 
 License: MITNC-NC-1.0 (Non-Commercial, see LICENSE)
 """

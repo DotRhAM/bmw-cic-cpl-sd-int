@@ -6,7 +6,7 @@ A community, non-commercial package for BMW CIC HIGH head units. One USB install
 
 > Community project. Not affiliated with, endorsed by, or supported by BMW or Apple. Use at your own risk.
 >
-> **Source status (2026-12-25):** `main` is synced with upstream BMW CIC Sport Data **v1.1.6**. The latest published Release is still **2026.12.24**; this source sync has not been released or car-tested yet.
+> **Build 1.1.11 RU/EN:** Sport Data is based on [upstream a196d79](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/commit/a196d79e2231866cc4967f2f688041783137dd3f). The combined package targets E60 B1107-501-1121A Build 11. The language button alternates between Russian and English. Existing Chinese preferences open in Russian. The right pane follows CIC language and displays ATF for supported GS19 and GSB233 profiles. The package uses a 760-pixel CarPlay view area. In-car validation is pending.
 
 ## Gallery
 
@@ -63,7 +63,7 @@ Auto-open is enabled after installation; on a cold start the car connects to Car
 
 - **Auto-open:** on by default. To toggle it, insert this USB stick and choose **Config** on the installer screen.
 - **Background polling:** on by default; it refreshes the top bar and split screen. Turn it off on the Sport Data page to poll only while viewing that page or to release the diagnostic connection for another app.
-- **Split-screen width:** default 840. Change `CPLSET/split_width.txt` on the USB to `760` or `800`, then insert the USB and choose **Update CarPlay** to apply it.
+- **Split-screen width:** default 760. Change `CPLSET/split_width.txt` on the USB to `800` or `840`, then insert the USB and choose **Update CarPlay** to apply it.
 - **Update:** download a newer release, clear the USB, extract the new package (keep your own MFi files), then choose **Update CarPlay**.
 - **Uninstall CarPlay:** insert the USB and choose **Uninstall CarPlay** on the installer screen; the CIC restarts.
 - **Uninstall Sport Data only:** use the separate `BMW-CIC-SportData-Uninstall-renumbered.zip` on a clean FAT32 USB stick; it does not touch CarPlay.

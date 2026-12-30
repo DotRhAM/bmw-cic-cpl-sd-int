@@ -27,10 +27,12 @@ def bridge(source):
         for field, func in [('ZTV_CHMILIST', 'factory'), ('FN_LIST_SET_TEXT', 'stock'),
                             ('FN_LIST_FIND_CMD', 'find')]:
             layout = layout.replace(f'SDATA_{build}_{field}', '(uintptr_t)' + func)
-    for addr in ['086d0588', '0883d8a4', '088ff3f8', '088ff6bc']:
+    for addr in ['086d0588', '0883d8a4', '088ff3f8', '088ff6bc', '088f4228']:
         layout = layout.replace('0x' + addr + 'u', '(uintptr_t)tree')
-    for addr in ['086cfde8', '0883d14c', '088febd4', '088fee98']:
+    for addr in ['086cfde8', '0883d14c', '088febd4', '088fee98', '088f3a04']:
         layout = layout.replace('0x' + addr + 'u', '(uintptr_t)lock_state')
+    for addr, fn in [('091ba470', 'factory'), ('088ed794', 'stock'), ('088eeb78', 'find')]:
+        layout = layout.replace('0x' + addr + 'u', '(uintptr_t)' + fn)
     core = part('static void split_trace(const char *msg);', '/* HMI GUI 主线程 500ms 周期回调 */')
     for forbidden in ('list_lock_acquire', 'list_lock_release', 'set_hmi_label_utf8',
                       'trigger_event', 'showSplitscreenSelection', 'find_split_title_label'):
@@ -40,7 +42,8 @@ def bridge(source):
     # addresses are identity tokens, never dereferenced as native functions.
     core = core.replace('g_nat.ztv_chmilist + 8u', 'g_nat.ztv_chmilist + 2*sizeof(void*)')
     core = core.replace('((bc2_units_fn)g_nat.fn_bc2_units)', 'refresh')
-    return fields, layout + core
+    setter = part('void sdata_native_set_lang(int lang)', 'int sdata_native_get_status(void)')
+    return fields, layout + core + setter
 
 
 def replay(root, sanitize=False):

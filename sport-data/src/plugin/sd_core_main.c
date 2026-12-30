@@ -46,8 +46,10 @@ void sd_core_set_test_cfg(const sd_core_test_cfg_t *cfg);
 #define SD_BG_GAP_MS   2000u
 #define SD_SILENT_ROUNDS 3u
 #define SD_REOPEN_COOLDOWN_MS 30000u
+#define SD_LATE_IDENT_MS       5000u
 enum { POLL_IDLE, POLL_BACKGROUND, POLL_FOREGROUND };
-enum engine_map { MAP_UNIVERSAL, MAP_DDE606, MAP_N62, MAP_DDE7_KWP, MAP_DDE7_UDS };
+enum { OPEN_FULL, RESUME_BATCH, RESUME_DDE };
+enum engine_map { MAP_UNIVERSAL, MAP_DDE606, MAP_N62, MAP_DDE7_KWP, MAP_DDE7_UDS, MAP_MSS60 };
 
 typedef struct sd_core_state {
     sd_host_ops_t     host;
@@ -63,6 +65,8 @@ typedef struct sd_core_state {
     volatile int      poll_mode;
     int               no_bar, no_split;
     int               split_enabled;
+    int               egs_atf_supported; /* Polling worker only. */
+    int               cic_language;
     int               lang;
 
     sdata_telemetry_t tel;
@@ -74,6 +78,8 @@ typedef struct sd_core_state {
     int               ecu_online[4];
     int               ecu_online_count;
     uint8_t           dme_vendor;
+    uint32_t          mss60_ident_ms;      /* Last incomplete reconfirmation. */
+    int               stock_s65_template; /* Exact legacy S65/S85 candidate only. */
     enum engine_map   engine_map;         /* Built-in map selected by a positive ECU identity. */
     uint8_t           cached_tester;       /* 实测直达 0x12 后记住的路由 tester，重连优先 */
     uint16_t          cached_tx_dev_id;    /* 命中 0x12 的目标 DeviceID，重连同一 tester 时恢复 */
@@ -93,6 +99,10 @@ typedef struct sd_core_state {
     int               consec_io_errs;
     int               consec_most_errs;
     uint8_t           silent_rounds;
+    uint8_t           dde_silent_rounds;
+    uint8_t           block_failed_rounds; /* #20: one physical 224000 request per round. */
+    uint32_t          dde_ident_ms;
+    uint32_t          dde_ident_delay;
     uint8_t           reopen_attempted;
     uint8_t           recovery_logs;
     uint8_t           retrying;
@@ -140,6 +150,9 @@ typedef struct sd_core_state {
 } sd_core_state_t;
 
 static sd_core_state_t g_sd;
+/* Keep the original candidate map for a change of ECU. Never rewrite an
+ * owner's pid_map.ini or relax the supplier filter for other engines. */
+static sdata_pid_map_t g_s65_template;
 /* 永久静态互斥锁：置于 g_sd 外且关机不销毁，防止 AppFramework 残余回调或重绑触发 UAF */
 static sdata_mutex_t   g_sd_mtx;
 static volatile int    g_sd_mtx_inited = 0;
@@ -283,6 +296,7 @@ static int poll_cancelled(void)
 
 static const char *poll_label(int lang, int enabled)
 {
+    if (lang == SDATA_LANG_RU) return enabled ? "Фоновый опрос    Вкл." : "Фоновый опрос    Выкл.";
     if (lang == SDATA_LANG_EN) return enabled ? "Background polling    On" : "Background polling    Off";
     if (lang == SDATA_LANG_ZH_TW) return enabled ? "背景資料擷取    開啟" : "背景資料擷取    關閉";
     return enabled ? "后台数据采集    开启" : "后台数据采集    关闭";
@@ -291,54 +305,22 @@ static const char *poll_label(int lang, int enabled)
 static void load_lang_cfg(void)
 {
     char buf[32];
-    size_t n = 0u;
-    if (sdata_file_read_all(g_sd.path_lang_cfg, buf, sizeof(buf), &n) == 0 && n > 0u) {
-        size_t pos = 0u;
-        while (pos < n && (buf[pos] == ' ' || buf[pos] == '\t' || buf[pos] == '\r' || buf[pos] == '\n')) {
-            ++pos;
-        }
-        if (pos < n) {
-            char c0 = buf[pos];
-            if (c0 == '2' || c0 == 't' || c0 == 'T') {
-                g_sd.lang = SDATA_LANG_ZH_TW;
-                return;
-            }
-            if (c0 == 'z' || c0 == 'Z') {
-                size_t j;
-                for (j = pos + 2u; j < n && buf[j] != '\0' && buf[j] != '\n' && buf[j] != '\r'; ++j) {
-                    char cj = buf[j];
-                    if (cj == 't' || cj == 'T' || cj == 'h' || cj == 'H') {
-                        g_sd.lang = SDATA_LANG_ZH_TW;
-                        return;
-                    }
-                }
-                g_sd.lang = SDATA_LANG_ZH;
-                return;
-            }
-            if (c0 == 'e' || c0 == 'E' || c0 == '1') {
-                g_sd.lang = SDATA_LANG_EN;
-                return;
-            }
-            if (c0 == '0') {
-                g_sd.lang = SDATA_LANG_ZH;
-                return;
-            }
-        }
-    }
-    g_sd.lang = SDATA_LANG_ZH;
+    size_t n = 0u, pos = 0u;
+    /* Old Chinese settings, missing files and unknown values use Russian. */
+    g_sd.lang = SDATA_LANG_RU;
+    if (sdata_file_read_all(g_sd.path_lang_cfg, buf, sizeof(buf), &n) != 0) return;
+    if (n >= 3u && (uint8_t)buf[0] == 0xefu && (uint8_t)buf[1] == 0xbbu &&
+        (uint8_t)buf[2] == 0xbfu) pos = 3u;
+    while (pos < n && (buf[pos] == ' ' || buf[pos] == '\t' ||
+                       buf[pos] == '\r' || buf[pos] == '\n')) ++pos;
+    if (pos < n && (buf[pos] == 'e' || buf[pos] == 'E' || buf[pos] == '1'))
+        g_sd.lang = SDATA_LANG_EN;
 }
 
 static void save_lang_cfg(void)
 {
-    const uint8_t *v;
-    if (g_sd.lang == SDATA_LANG_EN) {
-        v = (const uint8_t *)"en\n";
-    } else if (g_sd.lang == SDATA_LANG_ZH_TW) {
-        v = (const uint8_t *)"tw\n";
-    } else {
-        v = (const uint8_t *)"zh\n";
-    }
-    (void)sdata_file_write_all(g_sd.path_lang_cfg, v, 3u);
+    const char *v = g_sd.lang == SDATA_LANG_EN ? "en\n" : "ru\n";
+    (void)sdata_file_write_all(g_sd.path_lang_cfg, (const uint8_t *)v, 3u);
 }
 
 /* updateModel can synchronously deliver a focus change. Stop the current
@@ -403,7 +385,7 @@ static void push_ui(void)
     char split_title[48];
     char col1[5][32];
     char col2[5][16];
-    int bar_mode, split_en, lang, nat_st, i;
+    int bar_mode, split_en, lang, split_lang, nat_st, i;
     const char *poll_text;
     uint32_t now_ms = sdata_clock_ms();
 
@@ -421,8 +403,10 @@ static void push_ui(void)
     lang     = g_sd.lang;
     sdata_format_main_lines_lang(&g_sd.tel, bar_mode, split_en, lang, nat_st, lines);
     (void)sdata_bar_format_slot(bar_mode, &g_sd.tel, top_slot, sizeof(top_slot));
-    sdata_format_split_title_lang(&g_sd.tel, lang, split_title, sizeof(split_title));
-    sdata_format_split_rows_lang(&g_sd.tel, lang, col1, col2);
+    split_lang = g_sd.cic_language && g_sd.cic_language != 14
+        ? SDATA_LANG_EN_ATF : SDATA_LANG_RU;
+    sdata_format_split_title_lang(&g_sd.tel, split_lang, split_title, sizeof(split_title));
+    sdata_format_split_rows_lang(&g_sd.tel, split_lang, col1, col2);
     poll_text = poll_label(lang, g_sd.poll_background);
     if (g_sd.poll_mode == POLL_IDLE) {
         top_slot[0] = '\0';
@@ -471,8 +455,7 @@ static void save_snapshot_now(void)
     sdata_append_u32(g_snap_buf, sizeof(g_snap_buf), g_sd.moip.hb_replied);
     sdata_str_append(g_snap_buf, sizeof(g_snap_buf), " lang=");
     sdata_str_append(g_snap_buf, sizeof(g_snap_buf),
-                     (g_sd.lang == SDATA_LANG_EN) ? "en"
-                     : (g_sd.lang == SDATA_LANG_ZH_TW) ? "tw" : "zh");
+                     g_sd.lang == SDATA_LANG_EN ? "en" : "ru");
     sdata_str_append(g_snap_buf, sizeof(g_snap_buf), " native_status=");
     sdata_append_i32(g_snap_buf, sizeof(g_snap_buf), sdata_native_get_status());
     sdata_str_append(g_snap_buf, sizeof(g_snap_buf), " native_profile=");
@@ -814,7 +797,11 @@ static enum engine_map select_f150_locked(enum engine_map previous, uint8_t vend
            ? MAP_DDE7_UDS : MAP_UNIVERSAL;
 }
 
-static void probe_ecu_ident_all(void)
+static void recovery_log(const char *msg);
+
+/* A warm MSS60 batch or targeted DDE recheck only queries the engine.
+ * Preserve KOMBI on missing replies. No F0 traffic until reconfirmed. */
+static void probe_ecu_ident(int mode)
 {
     static const uint8_t ecus[4] = {
         SDATA_ECU_JBE, SDATA_ECU_KOMBI, SDATA_ECU_MSV80, SDATA_ECU_GS1912
@@ -823,14 +810,29 @@ static void probe_ecu_ident_all(void)
     static const uint8_t req_f150[3] = { 0x22u, 0xf1u, 0x50u };
     static const uint8_t req_f190[3] = { 0x22u, 0xf1u, 0x90u };
     unsigned i;
-    int online = 0;
+    int online = 0, complete_ident = 0;
+    int dme_only = mode != OPEN_FULL;
+    int dde_only = mode == RESUME_DDE;
     /* A transient loss of identification on reconnect must not turn a
      * recognized diesel into a gasoline DME. A fresh identity replaces it. */
     enum engine_map selected = g_sd.engine_map;
 
     sdata_mutex_lock(&g_sd_mtx);
-    memset(g_sd.ecu_online, 0, sizeof(g_sd.ecu_online));
-    g_sd.ecu_online_count = 0;
+    g_sd.moip.mss60_confirmed = 0u;
+    if (dme_only) {
+        online = g_sd.ecu_online_count;
+        if (!dde_only) {
+            online -= g_sd.ecu_online[2];
+            g_sd.ecu_online[2] = 0;
+        }
+    } else {
+        g_sd.dde_silent_rounds = 0u;
+        g_sd.block_failed_rounds = 0u;
+        memset(g_sd.ecu_online, 0, sizeof(g_sd.ecu_online));
+        g_sd.ecu_online_count = 0;
+        g_sd.egs_atf_supported = 0;
+        g_sd.tel.ch[SDATA_CH_ATF].valid = 0;
+    }
     sdata_mutex_unlock(&g_sd_mtx);
 
     for (i = 0u; i < 4u && !poll_cancelled(); ++i) {
@@ -838,7 +840,9 @@ static void probe_ecu_ident_all(void)
         uint8_t nrc_logged = 0u;
         int used_ident_req = 0; /* 0=1A80, 1=22F150, 2=22F190 */
         int nrc_req_idx = 0;
-        int r = sdata_diag_query(&g_sd.moip, (const sdata_moip_cfg_t *)0, ecus[i],
+        int r;
+        if (dme_only && ecus[i] != SDATA_ECU_DME) continue;
+        r = sdata_diag_query(&g_sd.moip, (const sdata_moip_cfg_t *)0, ecus[i],
                                  req_1a80, sizeof(req_1a80),
                                  &g_worker_rsp, &nrc, SD_IDENT_RSP_MS, SD_IDENT_PEND_MS);
         if (poll_cancelled()) return;
@@ -849,11 +853,26 @@ static void probe_ecu_ident_all(void)
             sdata_mutex_unlock(&g_sd_mtx);
             break;
         }
+        if (ecus[i] == SDATA_ECU_DME && r == 0 &&
+            (g_worker_rsp.size == 31u || g_worker_rsp.size == 60u) &&
+            sdata_extract_1a80_vendor(g_worker_rsp.bytes, g_worker_rsp.size) != SDATA_DME_VENDOR_ANY)
+            complete_ident = 1;
+        if (dde_only && !complete_ident) {
+            recovery_log("Engine recheck: no complete 1A80 reply");
+            break;
+        }
+        /* A targeted DDE recheck can only enable the known KWP profile.
+         * Revoke the old map on a conflicting complete identity, without
+         * entering another engine's protocol on this connection. */
+        if (dde_only && !sdata_is_dde7_kwp(g_worker_rsp.bytes, g_worker_rsp.size)) {
+            selected = MAP_UNIVERSAL;
+            break;
+        }
         if (r == 1) {
             nrc_logged = nrc;
             nrc_req_idx = 0;
         }
-        if ((r == 1 || r == 2 || (r == 3 && ecus[i] == SDATA_ECU_DME)) && !poll_cancelled()) {
+        if (!dme_only && (r == 1 || r == 2 || (r == 3 && ecus[i] == SDATA_ECU_DME)) && !poll_cancelled()) {
             /* 兼容后期 F 系纯 UDS ECU：1A 80 返回 NRC 或静默超时时优先发只读 22 F1 50 识别 */
             uint8_t nrc2 = 0u;
             int r2 = sdata_diag_query(&g_sd.moip, (const sdata_moip_cfg_t *)0, ecus[i],
@@ -904,17 +923,26 @@ static void probe_ecu_ident_all(void)
             uint8_t detected_vendor = SDATA_DME_VENDOR_ANY;
             uint8_t f150_prof = SDATA_F150_PROF_NONE;
             uint32_t f150_idx = 0u;
-            ++online;
             sdata_mutex_lock(&g_sd_mtx);
+            if (!g_sd.ecu_online[i]) ++online;
             g_sd.ecu_online[i] = 1;
             if (r == 0) {
                 /* F190 confirms reachability. Keep its identifier out of snapshots and logs. */
                 if (used_ident_req == 2 && g_worker_rsp.size > 3u) g_worker_rsp.size = 3u;
                 sdata_telemetry_set_ecu_ident(&g_sd.tel, ecus[i], g_worker_rsp.bytes, g_worker_rsp.size);
+                if (ecus[i] == SDATA_ECU_EGS && used_ident_req == 0) {
+                    g_sd.egs_atf_supported =
+                        sdata_egs_supports_atf(g_worker_rsp.bytes, g_worker_rsp.size);
+                }
                 if (ecus[i] == SDATA_ECU_DME && used_ident_req == 0) {
                     detected_vendor = sdata_extract_1a80_vendor(g_worker_rsp.bytes, g_worker_rsp.size);
                     if (detected_vendor != SDATA_DME_VENDOR_ANY) g_sd.dme_vendor = detected_vendor;
-                    if (!g_sd.map.loaded_from_file && detected_vendor != SDATA_DME_VENDOR_ANY &&
+                    if ((!g_sd.map.loaded_from_file || g_sd.stock_s65_template) &&
+                        sdata_is_mss60_s65(g_worker_rsp.bytes, g_worker_rsp.size)) {
+                        selected = MAP_MSS60;
+                        g_sd.moip.mss60_confirmed = 1u;
+                    } else if (!g_sd.map.loaded_from_file &&
+                        (detected_vendor != SDATA_DME_VENDOR_ANY || selected == MAP_MSS60) &&
                         (g_worker_rsp.size == 31u || g_worker_rsp.size == 60u)) {
                         if (selected != MAP_DDE7_UDS || detected_vendor != SDATA_DME_VENDOR_BOSCH)
                             selected = MAP_UNIVERSAL;
@@ -962,7 +990,7 @@ static void probe_ecu_ident_all(void)
             }
             /* A Bosch 1A80 vendor byte cannot distinguish a gasoline DME
              * from an F-series DDE, even on the default F7 tester. */
-            if (ecus[i] == SDATA_ECU_DME && r == 0 && used_ident_req == 0 &&
+            if (!dme_only && ecus[i] == SDATA_ECU_DME && r == 0 && used_ident_req == 0 &&
                 (selected == MAP_UNIVERSAL || selected == MAP_DDE7_UDS) &&
                 (detected_vendor == SDATA_DME_VENDOR_ANY || g_sd.moip.tester != SDATA_MOIP_DEFAULT_TESTER ||
                  (detected_vendor == SDATA_DME_VENDOR_BOSCH && !g_sd.map.loaded_from_file)) &&
@@ -995,17 +1023,28 @@ static void probe_ecu_ident_all(void)
     }
     sdata_mutex_lock(&g_sd_mtx);
     g_sd.ecu_online_count = online;
-    if (!g_sd.map.loaded_from_file && selected != g_sd.engine_map) {
+    if (g_sd.stock_s65_template && selected != MAP_MSS60) selected = MAP_UNIVERSAL;
+    if (selected == MAP_MSS60 && !g_sd.moip.mss60_confirmed) {
+        g_sd.mss60_ident_ms = sdata_clock_ms();
+        g_sd.tel.ch[SDATA_CH_RPM].valid = 0;
+        g_sd.tel.ch[SDATA_CH_WT].valid = 0;
+        g_sd.tel.ch[SDATA_CH_OIL].valid = 0;
+    }
+    if ((!g_sd.map.loaded_from_file || g_sd.stock_s65_template) && selected != g_sd.engine_map) {
         /* Locks are indexes into the previous map. Invalidate them and
          * the previous engine values together, including any CDS fallback. */
         if ((selected == MAP_N62 || g_sd.engine_map == MAP_N62) && !sdata_file_exists(g_sd.path_lang_cfg))
-            g_sd.lang = selected == MAP_N62 ? SDATA_LANG_EN : SDATA_LANG_ZH;
+            g_sd.lang = selected == MAP_N62 ? SDATA_LANG_EN : SDATA_LANG_RU;
         switch (selected) {
         case MAP_N62:      sdata_pid_map_load_n62_tue2(&g_sd.map); break;
         case MAP_DDE606:   sdata_pid_map_load_dde606(&g_sd.map); break;
         case MAP_DDE7_KWP: sdata_pid_map_load_dde7_kwp(&g_sd.map); break;
         case MAP_DDE7_UDS: sdata_pid_map_load_dde7_uds(&g_sd.map); break;
-        default:           sdata_pid_map_load_universal_autoprobe(&g_sd.map); break;
+        case MAP_MSS60:    sdata_pid_map_load_mss60_s65(&g_sd.map); break;
+        default:
+            if (g_sd.stock_s65_template) memcpy(&g_sd.map, &g_s65_template, sizeof(g_sd.map));
+            else sdata_pid_map_load_universal_autoprobe(&g_sd.map);
+            break;
         }
         if (selected != MAP_UNIVERSAL && selected != MAP_DDE7_UDS) {
             g_sd.dme_f150_prof = SDATA_F150_PROF_NONE;
@@ -1018,8 +1057,23 @@ static void probe_ecu_ident_all(void)
         }
         g_sd.engine_map = selected;
         g_sd.hits_logged = 0;
+        if (dde_only) g_sd.retrying = 0u;
     }
     sdata_mutex_unlock(&g_sd_mtx);
+    /* A gateway reply, NRC, VIN or short identity is not a DDE identity.
+     * Check once after startup, then back off across background batches. */
+    g_sd.dde_ident_ms = sdata_clock_ms();
+    g_sd.dde_ident_delay = !complete_ident && !g_sd.map.loaded_from_file &&
+        selected == MAP_UNIVERSAL && g_sd.dme_f150_prof == SDATA_F150_PROF_NONE
+        ? (dde_only ? SD_REOPEN_COOLDOWN_MS : SD_LATE_IDENT_MS) : 0u;
+    if (dde_only) {
+        if (complete_ident)
+            recovery_log(selected == MAP_DDE7_KWP ? "DDE7 KWP confirmed on recheck, retrying 2C10"
+                                                   : "Engine recheck: not a supported DDE7 KWP identity");
+        return;
+    }
+    if (g_sd.moip.mss60_confirmed && !g_sd.hits_logged)
+        core_log("MSS60 S65 matched, F0 RPM=5800 WT=5802 OIL=581C");
     if (selected == MAP_N62 && !g_sd.hits_logged)
         core_log("N62_TUE2 matched, 224000 coolant and RPM only");
     if (selected == MAP_DDE7_KWP && !g_sd.hits_logged)
@@ -1030,7 +1084,7 @@ static void probe_ecu_ident_all(void)
         core_log("M57 DDE606 matched, using 2C10 measurement profile");
 
     /* 连接成功后单次记录 3 项只读电压诊断候选原始响应（仅记录日志，不参与自动锁定） */
-    if (!g_sd.hits_logged && !poll_cancelled()) {
+    if (!dme_only && !g_sd.hits_logged && !poll_cancelled()) {
         static const uint8_t vreq_dme[3]   = { 0x22u, 0xf4u, 0x42u };
         static const uint8_t vreq_kombi[2] = { 0x21u, 0x21u };
         static const uint8_t vreq_cic[3]   = { 0x22u, 0x17u, 0x0cu };
@@ -1050,7 +1104,7 @@ static void probe_ecu_ident_all(void)
         for (vi = 0u; vi < 3u && !poll_cancelled(); ++vi) {
             uint8_t nrc = 0u;
             int rv;
-            if (selected == MAP_N62 && vprobes[vi].ecu == SDATA_ECU_DME) continue;
+            if ((selected == MAP_N62 || selected == MAP_MSS60) && vprobes[vi].ecu == SDATA_ECU_DME) continue;
             if (vprobes[vi].need_kombi_online && !is_ecu_online(SDATA_ECU_KOMBI)) {
                 continue;
             }
@@ -1682,6 +1736,26 @@ static int bytes_eq(const uint8_t *a, const uint8_t *b, size_t n)
     return 1;
 }
 
+/* Compare all eight parsed rules, including bounds, lengths and flags.
+ * Differences in comments or line endings are harmless. */
+static int stock_s65_template(const sdata_pid_map_t *map)
+{
+    static const char legacy[] =
+        "WT=12,22F405,3,u8,1,1,-40,-40,150,len=4\n"
+        "OIL=12,22F45C,3,u8,1,1,-40,-40,180,len=4\n"
+        "RPM=12,22F40C,3,u16be,1,4,0,0,9000,len=5\n"
+        "VOLT=12,22F442,3,u16be,1,100,0,90,165,len=5\n"
+        "VOLT=60,2121,2,u16be,1,100,0,90,165,verified,len=4\n"
+        "VOLT=63,22170C,3,u16be,1,100,0,90,165,len=5\n"
+        "FUEL=60,210A,8,u16be,10,128,0,0,1000,minlen=10\n"
+        "FUEL=60,222010,3,u16be,1,1,0,0,1000,len=5..6\n";
+    return map->count == 8u &&
+           sdata_pid_map_parse_text(&g_s65_template, legacy, sizeof(legacy) - 1u) == 0 &&
+           map->count == g_s65_template.count &&
+           bytes_eq((const uint8_t *)map->rules, (const uint8_t *)g_s65_template.rules,
+                    map->count * sizeof(map->rules[0]));
+}
+
 typedef struct sd_req_cache_entry {
     uint8_t            ecu;
     uint8_t            req_len;
@@ -1704,27 +1778,90 @@ static void recovery_log(const char *msg)
     core_log(msg);
 }
 
+static int begin_reopen(void)
+{
+    uint32_t now = sdata_clock_ms();
+    if (g_sd.reopen_attempted &&
+        (uint32_t)(now - g_sd.last_reopen_ms) < SD_REOPEN_COOLDOWN_MS) return 0;
+    g_sd.reopen_attempted = 1u;
+    g_sd.last_reopen_ms = now;
+    g_sd.retrying = 1u;
+    return 1;
+}
+
 /* The head unit can answer its own voltage request even when the vehicle
- * route has stopped delivering responses. An NRC is a real reply, and a
- * single missing ECU or an unsupported probe must not force a reconnect. */
+ * route has stopped delivering responses. An NRC is a real reply. */
 static int vehicle_session_silent(int dme_failed, int kombi_failed, int replied)
 {
-    uint32_t now;
     if (replied || !dme_failed || !kombi_failed) {
         g_sd.silent_rounds = 0u;
         return 0;
     }
     if (g_sd.silent_rounds < SD_SILENT_ROUNDS) ++g_sd.silent_rounds;
-    if (g_sd.silent_rounds < SD_SILENT_ROUNDS) return 0;
-    now = sdata_clock_ms();
-    if (g_sd.reopen_attempted &&
-        (uint32_t)(now - g_sd.last_reopen_ms) < SD_REOPEN_COOLDOWN_MS) return 0;
-    g_sd.reopen_attempted = 1u;
-    g_sd.last_reopen_ms = now;
+    if (g_sd.silent_rounds < SD_SILENT_ROUNDS || !begin_reopen()) return 0;
     g_sd.silent_rounds = 0u;
-    g_sd.retrying = 1u;
     recovery_log("Telemetry: DME and KOMBI unavailable, reopening diagnostic session");
     return 1;
+}
+
+/* Each single-word read reuses local identifier F0. Keep its definition and
+ * read adjacent and out of the round cache. Only the initial reset may see
+ * NRC 31 for a previously undefined block. Log the actual failed step. */
+static int prepare_mss60(uint8_t channel, const uint8_t **last, size_t *len, uint8_t *nrc)
+{
+    static const uint8_t clear[] = {0x2c, 0xf0, 0x04};
+    static const uint8_t defs[][8] = {
+        {0x2c, 0xf0, 0x02, 1, 2, 0x58, 0x00, 1}, /* N */
+        {0x2c, 0xf0, 0x02, 1, 2, 0x58, 0x02, 1}, /* TMOT */
+        {0x2c, 0xf0, 0x02, 1, 2, 0x58, 0x1c, 1}  /* TOEL */
+    };
+    unsigned k, index;
+    if (!g_sd.moip.mss60_confirmed) return -1;
+    switch (channel) {
+    case SDATA_CH_RPM: index = 0u; break;
+    case SDATA_CH_WT:  index = 1u; break;
+    case SDATA_CH_OIL: index = 2u; break;
+    default: return -1;
+    }
+    for (k = 0u; k < 2u; ++k) {
+        int rc;
+        if (poll_cancelled()) return -1;
+        *last = k ? defs[index] : clear;
+        *len = k ? sizeof(defs[0]) : sizeof(clear);
+        rc = sdata_diag_query(&g_sd.moip, NULL, SDATA_ECU_DME, *last, *len,
+                              &g_worker_rsp, nrc, 800u, 1800u);
+        if (rc != 0 && !(k == 0u && rc == 1 && *nrc == 0x31u)) return rc;
+        if (!g_sd.hits_logged)
+            log_probe_status(SDATA_ECU_DME, *last, *len, rc, *nrc, g_worker_rsp.bytes, g_worker_rsp.size);
+    }
+    return 0;
+}
+
+static void poll_egs_temperature(void)
+{
+    static const uint8_t req[] = {0x21u, 0x01u};
+    const uint8_t *b = g_worker_rsp.bytes;
+    int enabled, rc, temp;
+    uint8_t nrc = 0u;
+
+    if (!g_sd.egs_atf_supported || !g_sd.tel.moip_connected || poll_cancelled()) return;
+    sdata_mutex_lock(&g_sd_mtx);
+    enabled = g_sd.split_enabled && !g_sd.no_split;
+    sdata_mutex_unlock(&g_sd_mtx);
+    if (!enabled) return;
+
+    rc = sdata_diag_query(&g_sd.moip, (const sdata_moip_cfg_t *)0, SDATA_ECU_EGS,
+                          req, sizeof(req), &g_worker_rsp, &nrc, 350u, 350u);
+    if (poll_cancelled()) return;
+
+    sdata_mutex_lock(&g_sd_mtx);
+    if (rc == 0 && sdata_decode_atf(g_sd.egs_atf_supported, b, g_worker_rsp.size, &temp)) {
+        sdata_telemetry_set_num(&g_sd.tel, SDATA_CH_ATF, temp,
+                                SDATA_SRC_MOIP, sdata_clock_ms());
+    } else {
+        g_sd.tel.ch[SDATA_CH_ATF].valid = 0;
+    }
+    sdata_mutex_unlock(&g_sd_mtx);
 }
 
 static void poll_rules_round(void)
@@ -1734,6 +1871,9 @@ static void poll_rules_round(void)
     uint32_t cache_n = 0u;
     int transport_lost = 0;
     int dme_failed = 0, kombi_failed = 0, vehicle_replied = 0;
+    int dde_failed = 0, dme_replied = 0;
+    unsigned block_misses = 0u;
+    int cluster_ok = 0;
 
     sdata_mutex_lock(&g_sd_mtx);
     sdata_autoprobe_prepare_round(&g_sd.ap, &g_sd.map, sdata_clock_ms(), g_sd.dme_vendor);
@@ -1741,6 +1881,9 @@ static void poll_rules_round(void)
 
     for (i = 0u; i < nrules && !poll_cancelled(); ++i) {
         const sdata_pid_rule_t *r = &g_sd.map.rules[i];
+        const uint8_t *attempt = r->req;
+        size_t attempt_len = r->req_len;
+        int f0 = g_sd.engine_map == MAP_MSS60 && r->ecu == SDATA_ECU_DME;
         const sdata_diag_frame_t *rsp_ptr = (const sdata_diag_frame_t *)0;
         uint8_t nrc = 0u;
         int rc = -1;
@@ -1748,6 +1891,13 @@ static void poll_rules_round(void)
         uint32_t ci;
 
         if (!r->enabled || r->channel >= SDATA_CH_COUNT) continue;
+        if (f0) {
+            if (!g_sd.moip.mss60_confirmed) continue;
+            /* The worker owns last_try_ms. Avoid polling temperatures at
+             * the RPM sampling rate without racing the UI expiry path. */
+            if (r->channel != SDATA_CH_RPM && g_sd.ap.locked[r->channel] &&
+                (uint32_t)(sdata_clock_ms() - g_sd.ap.last_try_ms[r->channel]) < 1000u) continue;
+        }
         /* 若该通道已由更高优先级候选或已锁定规则占据，跳过其余候选 */
         if (g_sd.ap.locked[r->channel] && g_sd.ap.locked_rule[r->channel] != (uint8_t)i) {
             continue;
@@ -1797,7 +1947,7 @@ static void poll_rules_round(void)
         }
 
         /* 同轮同包复用缓存（正响应、NRC、超时与单次 MOST 错误均缓存，杜绝同轮重复发包） */
-        for (ci = 0u; ci < cache_n; ++ci) {
+        for (ci = 0u; !f0 && ci < cache_n; ++ci) {
             if (g_round_cache[ci].ecu == r->ecu &&
                 g_round_cache[ci].req_len == r->req_len &&
                 bytes_eq(g_round_cache[ci].req, r->req, r->req_len)) {
@@ -1810,12 +1960,23 @@ static void poll_rules_round(void)
         }
 
         if (!from_cache) {
-            rc = sdata_diag_query(&g_sd.moip, (const sdata_moip_cfg_t *)0,
-                                  r->ecu, r->req, r->req_len,
-                                  &g_worker_rsp, &nrc, 800u, 1800u);
+            rc = f0 ? prepare_mss60(r->channel, &attempt, &attempt_len, &nrc) : 0;
             if (poll_cancelled()) return;
+            if (rc == 0) {
+                attempt = r->req;
+                attempt_len = r->req_len;
+                rc = sdata_diag_query(&g_sd.moip, NULL, r->ecu, attempt, attempt_len,
+                                      &g_worker_rsp, &nrc, 800u, 1800u);
+                if (poll_cancelled()) return;
+            }
+            /* An overdue reply for one F0 definition cannot be distinguished
+             * from the next. Finish KOMBI, then reopen before any new F0. */
+            if (f0 && (rc == 2 || rc == 3)) {
+                g_sd.moip.mss60_confirmed = 0u;
+                transport_lost = 1;
+            }
             rsp_ptr = &g_worker_rsp;
-            if ((rc == 0 || rc == 1 || rc == 2 || rc == 3) && cache_n < SD_ROUND_CACHE_CAP && r->req_len <= 6u) {
+            if (!f0 && (rc == 0 || rc == 1 || rc == 2 || rc == 3) && cache_n < SD_ROUND_CACHE_CAP && r->req_len <= 6u) {
                 g_round_cache[cache_n].ecu = r->ecu;
                 g_round_cache[cache_n].req_len = r->req_len;
                 memcpy(g_round_cache[cache_n].req, r->req, r->req_len);
@@ -1830,13 +1991,34 @@ static void poll_rules_round(void)
             }
         }
 
+        /* #20: the same cached GMTP failure can appear as three channel
+         * failures. Only recover the default, previously working Siemens
+         * block. Other DME requests (including unrelated NRCs) do not
+         * establish whether this shared block is still responding. */
+        if (r->ecu == SDATA_ECU_KOMBI && rc == 0) cluster_ok = 1;
+        if (r->ecu == SDATA_ECU_DME && r->channel <= SDATA_CH_RPM &&
+            g_sd.moip.proto_gmtp && g_sd.engine_map == MAP_UNIVERSAL &&
+            !g_sd.map.loaded_from_file && g_sd.dme_vendor == SDATA_DME_VENDOR_SIEMENS &&
+            g_sd.dme_f150_prof == SDATA_F150_PROF_NONE &&
+            g_sd.ap.last_good[r->channel] == i + 1u &&
+            r->req_len == 3u && r->req[0] == 0x22u && r->req[1] == 0x40u && r->req[2] == 0u &&
+            (rc == 2 || rc == 3 || (rc == 1 && nrc == 0x12u))) {
+            block_misses |= 1u << r->channel;
+        }
+
         /* Count distinct previously responsive ECUs, not the number of
          * channels decoded from a shared engine block. */
         if (r->ecu == SDATA_ECU_DME || r->ecu == SDATA_ECU_KOMBI) {
-            if (rc == 0 || rc == 1) vehicle_replied = 1;
+            if (rc == 0 || rc == 1) {
+                vehicle_replied = 1;
+                if (r->ecu == SDATA_ECU_DME) dme_replied = 1;
+            }
             if ((rc == 2 || rc == 3) && g_sd.ap.last_good[r->channel] == i + 1u) {
-                if (r->ecu == SDATA_ECU_DME) dme_failed = 1;
-                else kombi_failed = 1;
+                if (r->ecu == SDATA_ECU_DME) {
+                    dme_failed = 1;
+                    if (g_sd.engine_map == MAP_DDE7_KWP && r->req[0] == 0x2cu &&
+                        r->req[1] == 0x10u && r->channel != SDATA_CH_SPD) dde_failed = 1;
+                } else kombi_failed = 1;
             }
         }
         if (rc == 0) {
@@ -1902,10 +2084,10 @@ static void poll_rules_round(void)
             }
             sdata_mutex_unlock(&g_sd_mtx);
             if (log_nrc) {
-                log_locked_fail_event("LOCK_NRC", r->channel, r->ecu, r->req, r->req_len,
+                log_locked_fail_event("LOCK_NRC", r->channel, r->ecu, attempt, attempt_len,
                                       nrc, 0u, (const uint8_t *)0, 0u);
             } else if (log_probe_nrc) {
-                log_probe_status(r->ecu, r->req, r->req_len, rc, nrc, (const uint8_t *)0, 0u);
+                log_probe_status(r->ecu, attempt, attempt_len, rc, nrc, (const uint8_t *)0, 0u);
             }
         } else if (rc == 2) {
             int log_to = 0;
@@ -1929,10 +2111,10 @@ static void poll_rules_round(void)
             }
             sdata_mutex_unlock(&g_sd_mtx);
             if (log_to) {
-                log_locked_fail_event("LOCK_TO", r->channel, r->ecu, r->req, r->req_len,
+                log_locked_fail_event("LOCK_TO", r->channel, r->ecu, attempt, attempt_len,
                                       0u, 0u, (const uint8_t *)0, 0u);
             } else if (log_probe_to) {
-                log_probe_status(r->ecu, r->req, r->req_len, rc, nrc, (const uint8_t *)0, 0u);
+                log_probe_status(r->ecu, attempt, attempt_len, rc, nrc, (const uint8_t *)0, 0u);
             }
         } else if (rc == 3) {
             int log_merr = 0;
@@ -1964,10 +2146,10 @@ static void poll_rules_round(void)
             }
             sdata_mutex_unlock(&g_sd_mtx);
             if (log_merr) {
-                log_locked_fail_event("LOCK_MERR", r->channel, r->ecu, r->req, r->req_len,
+                log_locked_fail_event("LOCK_MERR", r->channel, r->ecu, attempt, attempt_len,
                                       merr, minfo, (const uint8_t *)0, 0u);
             } else if (log_probe_merr) {
-                log_probe_status(r->ecu, r->req, r->req_len, rc, nrc, (const uint8_t *)0, 0u);
+                log_probe_status(r->ecu, attempt, attempt_len, rc, nrc, (const uint8_t *)0, 0u);
             }
             if (too_many) {
                 transport_lost = 1;
@@ -1979,6 +2161,19 @@ static void poll_rules_round(void)
             break;
         }
     }
+
+    if (cluster_ok && block_misses == ((1u << SDATA_CH_WT) | (1u << SDATA_CH_OIL) |
+                                      (1u << SDATA_CH_RPM))) {
+        if (g_sd.block_failed_rounds < SD_SILENT_ROUNDS) ++g_sd.block_failed_rounds;
+    } else {
+        g_sd.block_failed_rounds = 0u;
+    }
+
+    /* A cached 2C10 reply may feed both RPM and coolant. Count at most
+     * one failed round and carry it over a voluntary background gap. */
+    if (dme_replied) g_sd.dde_silent_rounds = 0u;
+    else if (dde_failed && vehicle_replied && g_sd.dde_silent_rounds < SD_SILENT_ROUNDS)
+        ++g_sd.dde_silent_rounds;
 
     if (!transport_lost && !poll_cancelled() &&
         vehicle_session_silent(dme_failed, kombi_failed, vehicle_replied)) {
@@ -2200,15 +2395,15 @@ static int apply_native_cds_fallback(void)
     g_sd.last_cds_seq = cds.seq;
 
     /* 严格遵循 MOIP 优先：仅当对应通道无有效数据或非 MOIP 来源时才写入原生 CDS */
-    if (g_sd.engine_map != MAP_N62 && cds.wt_valid && (!g_sd.tel.ch[SDATA_CH_WT].valid || g_sd.tel.ch[SDATA_CH_WT].source != SDATA_SRC_MOIP)) {
+    if (g_sd.engine_map != MAP_N62 && g_sd.engine_map != MAP_MSS60 && cds.wt_valid && (!g_sd.tel.ch[SDATA_CH_WT].valid || g_sd.tel.ch[SDATA_CH_WT].source != SDATA_SRC_MOIP)) {
         sdata_telemetry_set_num(&g_sd.tel, SDATA_CH_WT, cds.wt_c, SDATA_SRC_CDS, now_ms);
         updated = 1;
     }
-    if (g_sd.engine_map != MAP_N62 && cds.oil_valid && (!g_sd.tel.ch[SDATA_CH_OIL].valid || g_sd.tel.ch[SDATA_CH_OIL].source != SDATA_SRC_MOIP)) {
+    if (g_sd.engine_map != MAP_N62 && g_sd.engine_map != MAP_MSS60 && cds.oil_valid && (!g_sd.tel.ch[SDATA_CH_OIL].valid || g_sd.tel.ch[SDATA_CH_OIL].source != SDATA_SRC_MOIP)) {
         sdata_telemetry_set_num(&g_sd.tel, SDATA_CH_OIL, cds.oil_c, SDATA_SRC_CDS, now_ms);
         updated = 1;
     }
-    if (g_sd.engine_map != MAP_N62 && cds.rpm_valid && (!g_sd.tel.ch[SDATA_CH_RPM].valid || g_sd.tel.ch[SDATA_CH_RPM].source != SDATA_SRC_MOIP)) {
+    if (g_sd.engine_map != MAP_N62 && g_sd.engine_map != MAP_MSS60 && cds.rpm_valid && (!g_sd.tel.ch[SDATA_CH_RPM].valid || g_sd.tel.ch[SDATA_CH_RPM].source != SDATA_SRC_MOIP)) {
         sdata_telemetry_set_num(&g_sd.tel, SDATA_CH_RPM, cds.rpm, SDATA_SRC_CDS, now_ms);
         updated = 1;
     }
@@ -2475,7 +2670,7 @@ static void *worker_main(void *arg)
     uint32_t backoff_ms = 1000u;
     uint32_t conn_ok_ms = 0u;
     uint32_t flags_ms = sdata_clock_ms();
-    int resume = 0;
+    int resume = OPEN_FULL;
     uint16_t resume_dev = 0u;
     (void)arg;
     memset(&cfg, 0, sizeof(cfg));
@@ -2502,7 +2697,7 @@ static void *worker_main(void *arg)
         }
         if (g_sd.moip.abort_flag) {
             release_session(1);
-            resume = 0;
+            resume = OPEN_FULL;
             backoff_ms = 1000u;
             if (g_sd.running) core_log("Polling paused: diagnostic session released");
             push_ui();
@@ -2519,7 +2714,7 @@ static void *worker_main(void *arg)
         }
 
         if (g_sd.rescan_req) {
-            resume = 0;
+            resume = OPEN_FULL;
             g_sd.rescan_req = 0;
             release_session(0);
             sdata_mutex_lock(&g_sd_mtx);
@@ -2560,20 +2755,24 @@ static void *worker_main(void *arg)
             int warm = resume;
             int mode = g_sd.poll_mode;
             int result;
-            resume = 0;
+            resume = OPEN_FULL;
             result = warm ? resume_batch(&cfg, resume_dev) : open_session(&cfg);
             if (poll_cancelled()) continue;
             if (result == 0) {
                 conn_ok_ms = sdata_clock_ms();
-                if (!warm) {
+                /* F0 definitions require a fresh identity on every connection,
+                 * including a voluntary background polling gap. */
+                if (!warm || g_sd.engine_map == MAP_MSS60) {
                     sdata_mutex_lock(&g_sd_mtx);
                     g_sd.consec_most_errs = 0;
                     (void)sdata_autoprobe_maybe_revive(&g_sd.ap, &g_sd.map, conn_ok_ms, 1u);
                     sdata_mutex_unlock(&g_sd_mtx);
-                    probe_ecu_ident_all();
+                    probe_ecu_ident(warm);
                     if (g_sd.tel.moip_connected && !poll_cancelled()) {
                         if (g_sd.engine_map == MAP_UNIVERSAL) discover_real_dids();
                     }
+                } else if (warm == RESUME_DDE) {
+                    probe_ecu_ident(RESUME_DDE);
                 }
                 if (poll_cancelled()) continue;
                 push_ui();
@@ -2591,8 +2790,24 @@ static void *worker_main(void *arg)
             }
         }
 
+        if (g_sd.tel.moip_connected && g_sd.engine_map == MAP_MSS60 && !g_sd.moip.mss60_confirmed &&
+            (uint32_t)(sdata_clock_ms() - g_sd.mss60_ident_ms) >= 3000u && !poll_cancelled()) {
+            probe_ecu_ident(RESUME_BATCH);
+        }
+        if (g_sd.tel.moip_connected && g_sd.dde_ident_delay &&
+            (uint32_t)(sdata_clock_ms() - g_sd.dde_ident_ms) >= g_sd.dde_ident_delay) {
+            int missing;
+            sdata_mutex_lock(&g_sd_mtx);
+            /* Generic RPM can work before the KWP temperature profile is known. */
+            missing = !g_sd.tel.ch[SDATA_CH_WT].valid && !g_sd.tel.ch[SDATA_CH_OIL].valid;
+            sdata_mutex_unlock(&g_sd_mtx);
+            if (missing) probe_ecu_ident(RESUME_DDE);
+            else g_sd.dde_ident_ms = sdata_clock_ms();
+            if (poll_cancelled()) continue;
+        }
         if (g_sd.tel.moip_connected) {
             poll_rules_round();
+            poll_egs_temperature();
         }
         if (poll_cancelled()) continue;
         (void)apply_native_cds_fallback();
@@ -2612,13 +2827,28 @@ static void *worker_main(void *arg)
         }
         push_ui();
 
-        if (g_sd.poll_mode == POLL_BACKGROUND && g_sd.tel.moip_connected &&
-            (uint32_t)(sdata_clock_ms() - conn_ok_ms) >= SD_BG_BATCH_MS) {
+        if (g_sd.tel.moip_connected && g_sd.dde_silent_rounds >= SD_SILENT_ROUNDS && begin_reopen()) {
+            /* Keep KOMBI's known route. Re-register it and recheck the DDE
+             * without scanning all testers or clearing working readings. */
+            g_sd.dde_silent_rounds = 0u;
+            resume = RESUME_DDE;
+            recovery_log("DDE7: 2C10 silent, reopening on current tester");
+        } else if (g_sd.tel.moip_connected && g_sd.block_failed_rounds >= SD_SILENT_ROUNDS &&
+                   begin_reopen()) {
+            /* Repeat the ordinary registration on the same route. Preserve
+             * KOMBI and the normal expiry of old engine samples. */
+            g_sd.block_failed_rounds = 0u;
+            resume = RESUME_BATCH;
+            recovery_log("Siemens: 224000 unavailable, reopening on current tester");
+        } else if (g_sd.poll_mode == POLL_BACKGROUND && g_sd.tel.moip_connected &&
+                   (uint32_t)(sdata_clock_ms() - conn_ok_ms) >= SD_BG_BATCH_MS) {
+            resume = RESUME_BATCH;
+        }
+        if (resume != OPEN_FULL) {
             cfg.tester = g_sd.moip.tester;
             resume_dev = g_sd.moip.tx_dev_id;
-            resume = 1;
             release_session(0);
-            poll_wait(SD_BG_GAP_MS, POLL_BACKGROUND);
+            if (g_sd.poll_mode == POLL_BACKGROUND) poll_wait(SD_BG_GAP_MS, POLL_BACKGROUND);
         } else {
             poll_wait(g_sd.poll_interval_ms, g_sd.poll_mode);
         }
@@ -2675,13 +2905,7 @@ static void on_action(uint32_t action_id)
             sdata_mutex_unlock(&g_sd_mtx);
             return;
         }
-        if (g_sd.lang == SDATA_LANG_ZH) {
-            g_sd.lang = SDATA_LANG_EN;
-        } else if (g_sd.lang == SDATA_LANG_EN) {
-            g_sd.lang = SDATA_LANG_ZH_TW;
-        } else {
-            g_sd.lang = SDATA_LANG_ZH;
-        }
+        g_sd.lang = g_sd.lang == SDATA_LANG_EN ? SDATA_LANG_RU : SDATA_LANG_EN;
         new_lang = g_sd.lang;
         save_lang_cfg();
         sdata_mutex_unlock(&g_sd_mtx);
@@ -2756,6 +2980,9 @@ static void on_rhmi_data(uint32_t model_id, const char *utf8_val)
             g_sd.tel.tank_range_valid = 1;
             updated = 1;
         }
+    } else if (model_id == SD_DATA_LANGUAGE && v >= 1 && v <= 23) {
+        updated = g_sd.cic_language != v;
+        g_sd.cic_language = v;
     } else if (model_id == SD_DATA_MILEAGE) {
         ++g_sd.tel.rhmi_clock_events;
     }
@@ -2872,6 +3099,7 @@ const sd_core_ops_t *sd_core_bind(const sd_host_ops_t *host)
     load_lang_cfg();
     if (sdata_pid_map_load_file(&g_sd.map, g_sd.path_pid_map) == 0) {
         loaded_custom_map = 1;
+        g_sd.stock_s65_template = stock_s65_template(&g_sd.map);
     } else {
         sdata_pid_map_load_universal_autoprobe(&g_sd.map);
     }
@@ -2883,8 +3111,8 @@ const sd_core_ops_t *sd_core_bind(const sd_host_ops_t *host)
     sdata_str_copy(g_sd.hint, sizeof(g_sd.hint), "Connecting mtp03...");
     sdata_mutex_unlock(&g_sd_mtx);
 
-    core_log("v1.1.6");
-    core_log(g_sd.poll_background ? "v1.1.6 background polling on" : "v1.1.6 foreground only");
+    core_log("v1.1.11");
+    core_log(g_sd.poll_background ? "v1.1.11 background polling on" : "v1.1.11 foreground only");
     core_log(loaded_custom_map ? "Loaded custom pid_map.ini"
                                : "Loaded built-in universal BMW CIC autoprobe table");
 

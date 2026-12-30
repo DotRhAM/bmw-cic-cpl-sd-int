@@ -171,6 +171,7 @@ static const char *volatile         g_load_err_msg = (const char *)0;
 static volatile int                 g_data_sub_armed = 0;
 static volatile int                 g_has_rhmi_range = 0;
 static volatile int32_t             g_rhmi_range = 0;
+static volatile int32_t             g_rhmi_language = 0;
 static int                          g_range_logged = 0;
 
 /* 实证 _ZTVN3bmw9PluginAppE 布局: vt[-2..-1] + slot 0..22 = 25 词，紧接 vt[23] = -4 (0xfffffffc) */
@@ -391,9 +392,11 @@ static void arm_rhmi_data_updates(void *app)
         g_data_sub_armed = 1;
         if (g_act_data_upd) {
             g_act_data_upd(target, SD_DATA_TANKRANGE, 1);
+            g_act_data_upd(target, SD_DATA_LANGUAGE, 1);
         }
         if (g_req_data_val) {
             g_req_data_val(target, SD_DATA_TANKRANGE);
+            g_req_data_val(target, SD_DATA_LANGUAGE);
         }
     }
     ui_unlock(locked);
@@ -581,6 +584,20 @@ static void push_rhmi_cached_to_core_ops(const sd_core_ops_t *core)
     if (g_has_rhmi_range) {
         push_rhmi_val_to_core_ops(core, SD_DATA_TANKRANGE, g_rhmi_range);
     }
+    if (g_rhmi_language) {
+        push_rhmi_val_to_core_ops(core, SD_DATA_LANGUAGE, g_rhmi_language);
+    }
+}
+
+static int on_data_language(void *obj, const void *parcel)
+{
+    int32_t language = 0;
+    (void)obj;
+    if (parcel_read_i32(parcel, &language) && language >= 1 && language <= 23) {
+        g_rhmi_language = language;
+        push_rhmi_val_to_core_ops(g_core, SD_DATA_LANGUAGE, language);
+    }
+    return 1;
 }
 
 static int on_data_tankrange(void *obj, const void *parcel)
@@ -1006,6 +1023,7 @@ static void *sd_create(void *dispatcher, const char *name,
     g_load_err_msg = (const char *)0;
     g_data_sub_armed = 0;
     g_has_rhmi_range = 0;
+    g_rhmi_language = 0;
     g_range_logged = 0;
     g_loader_started = 0;
     g_core = (const sd_core_ops_t *)0;
@@ -1069,6 +1087,7 @@ static void *sd_create(void *dispatcher, const char *name,
 
     resolve_dynamic_helpers(self);
     add_data_handler(app, SD_DATA_TANKRANGE, &on_data_tankrange);
+    add_data_handler(app, SD_DATA_LANGUAGE, &on_data_language);
 
     shim_trace("sd_create v7 ok");
 

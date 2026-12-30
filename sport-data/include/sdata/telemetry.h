@@ -39,6 +39,7 @@ enum {
     SDATA_CH_SPD,        /* 车速 (km/h, 整数) */
     SDATA_CH_VOLT,       /* 蓄电池电压 (0.1 V 定点整数, 如 142 => 14.2V) */
     SDATA_CH_FUEL,       /* 剩余燃油 (0.1 L 定点整数, 如 385 => 38.5L) */
+    SDATA_CH_ATF,        /* Transmission fluid temperature (integer °C). */
     SDATA_CH_COUNT
 };
 
@@ -61,6 +62,10 @@ enum {
 #define SDATA_PID_MAX_RULES 64u
 #define SDATA_PID_MAX_REQ   16u
 #define SDATA_DEFAULT_TIMEOUT_MS 5000u
+#define SDATA_LANG_EN_ATF 4 /* English ATF split-screen overlay. */
+
+int sdata_decode_atf(int profile, const uint8_t *b, size_t n, int *out);
+int sdata_egs_supports_atf(const uint8_t *ident, size_t size);
 
 typedef enum {
     SDATA_ENC_U8 = 0,
@@ -69,6 +74,7 @@ typedef enum {
     SDATA_ENC_S16_BE,
     SDATA_ENC_GEAR_ASCII,
     SDATA_ENC_GEAR_BMW_CODE,
+    SDATA_ENC_MSS60_DK,  /* Internal signed decikelvin word, not an INI encoding */
     SDATA_ENC_DDE606_BE   /* Built-in M57 measurement words, never user-selected */
 } sdata_enc_t;
 
@@ -149,6 +155,8 @@ uint8_t sdata_extract_1a80_vendor(const uint8_t *rsp, size_t len);
 /* #9. Match only the DDE606 hardware pair reported on the E61 525d. */
 int sdata_is_dde606_m57(const uint8_t *rsp, size_t len);
 void sdata_pid_map_load_dde606(sdata_pid_map_t *map);
+int sdata_is_mss60_s65(const uint8_t *rsp, size_t len);
+void sdata_pid_map_load_mss60_s65(sdata_pid_map_t *map);
 int sdata_is_n62_tue2(const uint8_t *rsp, size_t len);
 void sdata_pid_map_load_n62_tue2(sdata_pid_map_t *map);
 int sdata_is_dde7_kwp(const uint8_t *rsp, size_t len);

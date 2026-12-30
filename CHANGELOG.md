@@ -2,6 +2,13 @@
 
 This file records changes made by this integration repository. Upstream changes remain documented in upstream READMEs and git history.
 
+## Sport Data 1.1.11 — B1107 Build 11 RU/EN
+
+- Integrated upstream a196d79 and retained the CPL-specific XML ID mapping.
+- Added E60 B1107-501-1121A Build 11 split-screen layout and GS19/GSB233 ATF in the right pane.
+- Limited the menu to Russian and English, with Russian as the legacy Chinese fallback.
+- Set the USB split width to 760. QNX/SH4 ELF checks and offline tests passed. Vehicle testing is pending.
+
 ## 2026-12-25 — Sport Data v1.1.6 sync (unreleased, main branch only)
 
 - Synced the vendored `sport-data/` tree from upstream `d82921f2` (v1.1.1) to `9053c7dbff2214cb8393d3161e8ac55fad164925` (v1.1.6, 2026-12-24). Kept this integration's XML ID renumbering and official QNX 6.3.0 SP3 GCC 3.3.5 build compatibility.

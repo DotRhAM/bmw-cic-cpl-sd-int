@@ -90,10 +90,11 @@ def _sandbox_install_script(raw_script: str, sb: Path) -> str:
     s = s.replace("/mnt/EFS_RO", str(sb / "mnt" / "EFS_RO"))
     s = s.replace("/mnt/hbdebug", str(sb / "mnt" / "hbdebug"))
     s = s.replace("/mnt/hbuser", str(sb / "mnt" / "hbuser"))
+    s = s.replace("/mnt/hbdata", str(sb / "mnt" / "hbdata"))
+    s = re.sub(r"(?<!<file>)/usr/Hmi/data/ro", str(sb / "usr" / "Hmi" / "data" / "ro"), s)
     s = s.replace("/usr/Hmi/data/rw", str(sb / "usr" / "Hmi" / "data" / "rw"))
     s = re.sub(r"(?<!\S)/usr/Hmi/bin/HmiMain", str(sb / "usr/Hmi/bin/HmiMain"), s)
     s = s.replace("/etc/L6Version.txt", str(sb / "etc" / "L6Version.txt"))
-    s = s.replace("/mnt/hbdata/.version", str(sb / "mnt" / "hbdata" / ".version"))
     s = re.sub(r"/dev/fs0\b", str(sb / "dev/fs0"), s)
     s = s.replace("/opt/bin/codingtool", str(sb / "bin" / "codingtool"))
     s = s.replace("/tmp/sdata_helper", str(sb / "tmp" / "sdata_helper"))
@@ -297,7 +298,7 @@ class TestLiveKshInstallerAndDumper(unittest.TestCase):
         _write_exec(script_path, script_text)
         env = os.environ.copy()
         if extra_path is not None:
-            env["PATH"] = extra_path
+            env["PATH"] = f"{extra_path}:{sb / 'bin'}:/bin:/usr/bin:/sbin:/usr/sbin"
         else:
             env["PATH"] = f"{sb / 'bin'}:/bin:/usr/bin:/sbin:/usr/sbin"
         return subprocess.run([shutil.which("ksh"), str(script_path), str(sb / "usb")],
@@ -398,6 +399,42 @@ class TestLiveKshInstallerAndDumper(unittest.TestCase):
                 self.assertEqual(ET.parse(mf).findtext(".//pluginAppConnector/id"), str(expected),
                                  r.stdout)
 
+    def test_build84_unconfirmed_id17_does_not_fall_back_to_zero(self):
+        for l6, existing, live in ((True, True, False), (False, True, False),
+                                   (True, False, False), (True, True, True)):
+            with self.subTest(l6=l6, existing=existing, live=live), tempfile.TemporaryDirectory() as td:
+                sb = Path(td)
+                mounts = _create_sandbox_base(sb, '/dev/fs0p3 32768 26830 5938 82% /mnt/EFS_RO')
+                if l6:
+                    (sb / 'etc').mkdir()
+                    (sb / 'etc/L6Version.txt').write_bytes(b' H09232A\r\n')
+                if live:
+                    (sb / 'usr/Hmi/bin').mkdir(parents=True)
+                    (sb / 'usr/Hmi/bin/HmiMain').write_bytes(b'CIC_L6_Release B0909-500-0920E Build 84\0')
+                mf = sb / 'mnt/EFS_RO/Hmi/data/ro/Plugins/SDP/SDPlugin.manifest'
+                core = sb / 'mnt/hbdebug/sdata/libsportdata_core.so'
+                orig = (sb / 'usb/SDATA/SDPlugin_0920E.manifest').read_bytes()
+                if existing:
+                    mf.parent.mkdir()
+                    mf.write_bytes(orig)
+                    core.parent.mkdir()
+                    core.write_bytes(b'old core')
+                r = self._run_sandboxed(_sandbox_install_script(inst_mod.INSTALL_SH, sb), sb)
+                if live:
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    self.assertIn('connector id=17', r.stdout)
+                    self.assertEqual(mf.read_bytes(), orig)
+                    continue
+                self.assertNotEqual(r.returncode, 0, r.stdout)
+                self.assertEqual((sb / 'usb/DONE').read_text().strip(), 'FAIL_B0909_BUILD')
+                self.assertFalse(mounts.exists())
+                self.assertFalse((sb / 'tmp/sdata_need_reboot').exists())
+                self.assertEqual(mf.exists(), existing)
+                self.assertEqual(core.exists(), existing)
+                if existing:
+                    self.assertEqual(mf.read_bytes(), orig)
+                    self.assertEqual(core.read_bytes(), b'old core')
+
     def test_b1003_match_and_reinstall(self):
         banner = b"CIC_L6_Release B1003-500-0947B Build 51 - Rev:34870(+LC)\0"
         for source in ("direct", "flash", "pair", "fresh", "partial", "other", "near"):
@@ -451,6 +488,56 @@ class TestLiveKshInstallerAndDumper(unittest.TestCase):
                     for name, data in saved.items():
                         self.assertEqual((hdd / name).read_bytes(), data)
                         self.assertEqual((sb / "usb/SDATA_EXPORT" / name).read_bytes(), data)
+
+    def test_b1003_exact_version_ids(self):
+        banner = b"CIC_L6_Release B1003-500-0947B Build 51 - Rev:34870(+LC)\0"
+        hb = b"LxH_A_I09471A_CL34325_asn|4.6.11"
+        integrated = b"LxH_A_E08354A_CL4312|1.11.9"
+        for l6, data, build, allowed in (
+                (b" I09466A\r\n", hb + b"\r\n", banner, True),
+                (b"\t I10244A \t\r\n", b" " + hb + b"\t\r\n", banner, True),
+                (b"I10244A", hb, None, False),
+                (b"I10244A", hb, banner.replace(b"51 ", b"510 "), False),
+                (b"I10244A", None, banner, False),
+                (b"I10244A", hb + b"0", banner, False),
+                (b"I10244A", hb + b"\nextra", banner, False),
+                (b"I10244A\nextra", hb, banner, False),
+                (b"I10244A\0", hb, banner, False),
+                (b"I10244A" + b" " * 110, hb, banner, False),
+                (b" I09466A\r\n", integrated, banner, False),
+                (b" I09466A\r\n", integrated, None, False)):
+            with self.subTest(l6=l6, hb=data, build=build), tempfile.TemporaryDirectory() as td:
+                sb = Path(td)
+                mounts = _create_sandbox_base(sb, "/dev/fs0p3 46848 44783 2064 96% /mnt/EFS_RO")
+                for path, raw in (("etc/L6Version.txt", l6), ("mnt/hbdata/.version", data), ("dev/fs0", build)):
+                    if raw is not None:
+                        (sb / path).parent.mkdir(parents=True, exist_ok=True)
+                        (sb / path).write_bytes(raw)
+                plug = sb / "mnt/EFS_RO/Hmi/data/ro/Plugins"
+                hdd = sb / "mnt/hbdebug/sdata"
+                hdd.mkdir()
+                hmi = plug / "SDP/SDPlugin.manifest"
+                hmi.parent.mkdir()
+                # An installed ID 0 must not hide an unsafe fallback during this test.
+                original = (sb / "usb/SDATA/SDPlugin.manifest").read_bytes()
+                hmi.write_bytes(original)
+                core = hdd / "libsportdata_core.so"
+                core.write_bytes(b"existing core")
+                (hdd / "native_try.lock").write_bytes(b"2\n")
+                script = _sandbox_install_script(inst_mod.INSTALL_SH, sb)
+                r = self._run_sandboxed(script, sb)
+                self.assertEqual((hdd / "native_try.lock").read_bytes(), b"2\n")
+                if allowed:
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    self.assertEqual(ET.parse(hmi).findtext(".//pluginAppConnector/id"), "124")
+                    self.assertIn("UP_TO_DATE_NO_REBOOT", self._run_sandboxed(script, sb).stdout)
+                else:
+                    self.assertNotEqual(r.returncode, 0, r.stdout)
+                    self.assertEqual((sb / "usb/DONE").read_text().strip(), "FAIL_B1003_BUILD")
+                    self.assertFalse(mounts.exists())
+                    self.assertFalse((sb / "tmp/sdata_need_reboot").exists())
+                    self.assertEqual(hmi.read_bytes(), original)
+                    self.assertEqual(core.read_bytes(), b"existing core")
 
     def test_b1003_protect_existing_install_on_mismatch_or_failed_copy(self):
         for cause, error in (("unknown", "FAIL_B1003_BUILD"), ("mixed", "FAIL_B1003_BUILD"),
@@ -679,6 +766,139 @@ class TestLiveKshInstallerAndDumper(unittest.TestCase):
             ro_calls_un = [ln for ln in un_mlog.splitlines()
                            if "-ur" in ln or "-o ro" in ln or "-u -r" in ln]
             self.assertGreaterEqual(len(ro_calls_un), 5)
+
+    def test_force_clean_uninstaller_555_ebusy_and_no_reboot_loop(self):
+        def _unlock_tree(path: Path):
+            if not path.exists():
+                return
+            for p in sorted(path.rglob("*"), reverse=True):
+                try:
+                    os.chmod(p, 0o777)
+                except OSError:
+                    pass
+            try:
+                os.chmod(path, 0o777)
+            except OSError:
+                pass
+
+        def _setup_protected(plug: Path, sb: Path):
+            for prot in ("CPL", "AAP", "A4AApp", "PIM", "TerminalUIApp"):
+                d = plug / prot
+                d.mkdir(parents=True, exist_ok=True)
+                (d / f"{prot}.manifest").write_text(f"keep {prot}\n", encoding="utf-8")
+            hm = sb / "usr/Hmi/data/rw/hmigen"
+            hm.mkdir(parents=True, exist_ok=True)
+            (hm / "OtherApp.cache").write_text("keep\n", encoding="utf-8")
+
+        def _assert_protected(plug: Path, sb: Path):
+            for prot in ("CPL", "AAP", "A4AApp", "PIM", "TerminalUIApp"):
+                self.assertTrue((plug / prot / f"{prot}.manifest").is_file(), f"protected dir harmed: {prot}")
+            self.assertTrue((sb / "usr/Hmi/data/rw/hmigen/OtherApp.cache").is_file())
+
+        # Scene A: 555 read-only SDP + legacy SDATA + hbdebug/sdata + hmigen cache -> full clean & reboot
+        with tempfile.TemporaryDirectory() as td:
+            sb = Path(td)
+            mount_log = _create_sandbox_base(sb, "/dev/fs0p3 45312 39841 5470 88% /mnt/EFS_RO")
+            plug = sb / "mnt/EFS_RO/Hmi/data/ro/Plugins"
+            _setup_protected(plug, sb)
+            sdp = plug / "SDP"
+            sdp.mkdir(parents=True)
+            for fn in ("SDPlugin.manifest", "SDPlugin.xml", "SDPlugin.so"):
+                fp = sdp / fn
+                fp.write_text(fn, encoding="utf-8")
+                os.chmod(fp, 0o555)
+            os.chmod(sdp, 0o555)
+            sdata_leg = plug / "SDATA"
+            sdata_leg.mkdir(parents=True)
+            (sdata_leg / "SDPlugin.manifest").write_text("<legacy/>", encoding="utf-8")
+            os.chmod(sdata_leg / "SDPlugin.manifest", 0o555)
+            os.chmod(sdata_leg, 0o555)
+            hdd = sb / "mnt/hbdebug/sdata"
+            hdd.mkdir(parents=True)
+            (hdd / "sdata.log").write_text("hello log\n", encoding="utf-8")
+            (hdd / "native_try.lock").write_text("1\n", encoding="utf-8")
+            cpl_hdd = sb / "mnt/hbdebug/cpl"
+            cpl_hdd.mkdir(parents=True)
+            (cpl_hdd / "keep.txt").write_text("keep cpl\n", encoding="utf-8")
+            hm = sb / "usr/Hmi/data/rw/hmigen"
+            (hm / "SDPlugin.cache").write_text("c", encoding="utf-8")
+            (hm / "SportData.bin").write_text("b", encoding="utf-8")
+            try:
+                r = self._run_sandboxed(_sandbox_install_script(inst_mod.UNINSTALL_SH, sb), sb)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertFalse(sdp.exists())
+                self.assertFalse(sdata_leg.exists())
+                self.assertFalse(hdd.exists())
+                self.assertFalse((hm / "SDPlugin.cache").exists())
+                self.assertFalse((hm / "SportData.bin").exists())
+                self.assertTrue((sb / "usb/SDATA_EXPORT/sdata.log").is_file())
+                self.assertTrue((sb / "usb/SDATA_EXPORT/native_try.lock").is_file())
+                self.assertTrue((cpl_hdd / "keep.txt").is_file())
+                self.assertEqual((sb / "usb/DONE").read_text(encoding="utf-8").strip(), "OK")
+                self.assertTrue((sb / "tmp/sdata_need_reboot").is_file())
+                self.assertIn("UNINSTALLED_REBOOTING", r.stdout)
+                mlog = mount_log.read_text(encoding="utf-8")
+                self.assertIn("-uw", mlog)
+                self.assertIn("-ur", mlog)
+                _assert_protected(plug, sb)
+            finally:
+                _unlock_tree(sb)
+
+        # Scene B/C/D: Core missing + EBUSY on SDPlugin.so -> manifest/xml deleted & reboot -> 2nd plug clears .so -> 3rd plug no reboot
+        with tempfile.TemporaryDirectory() as td:
+            sb = Path(td)
+            _create_sandbox_base(sb, "/dev/fs0p3 45312 39841 5470 88% /mnt/EFS_RO")
+            plug = sb / "mnt/EFS_RO/Hmi/data/ro/Plugins"
+            _setup_protected(plug, sb)
+            sdp = plug / "SDP"
+            sdp.mkdir(parents=True)
+            for fn in ("SDPlugin.manifest", "SDPlugin.xml", "SDPlugin.so"):
+                fp = sdp / fn
+                fp.write_text(fn, encoding="utf-8")
+                os.chmod(fp, 0o555)
+            os.chmod(sdp, 0o555)
+            busy_bin = sb / "busy_bin"
+            busy_bin.mkdir()
+            real_rm = shutil.which("rm")
+            _write_exec(busy_bin / "rm", f"""#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    */SDPlugin.so)
+      echo "rm: $arg: Device busy" >&2
+      exit 1
+      ;;
+  esac
+done
+exec "{real_rm}" "$@"
+""")
+            flag = sb / "tmp/sdata_need_reboot"
+            try:
+                rb = self._run_sandboxed(_sandbox_install_script(inst_mod.UNINSTALL_SH, sb), sb, extra_path=str(busy_bin))
+                self.assertEqual(rb.returncode, 0, rb.stdout + rb.stderr)
+                self.assertFalse((sdp / "SDPlugin.manifest").exists())
+                self.assertFalse((sdp / "SDPlugin.xml").exists())
+                self.assertIn("SDPlugin.so busy", rb.stdout)
+                self.assertEqual((sb / "usb/DONE").read_text(encoding="utf-8").strip(), "OK")
+                self.assertTrue(flag.is_file())
+                _assert_protected(plug, sb)
+
+                flag.unlink()
+                rc = self._run_sandboxed(_sandbox_install_script(inst_mod.UNINSTALL_SH, sb), sb)
+                self.assertEqual(rc.returncode, 0, rc.stdout + rc.stderr)
+                self.assertFalse(sdp.exists())
+                self.assertEqual((sb / "usb/DONE").read_text(encoding="utf-8").strip(), "OK")
+                self.assertTrue(flag.is_file())
+                _assert_protected(plug, sb)
+
+                flag.unlink()
+                rd = self._run_sandboxed(_sandbox_install_script(inst_mod.UNINSTALL_SH, sb), sb)
+                self.assertEqual(rd.returncode, 0, rd.stdout + rd.stderr)
+                self.assertEqual((sb / "usb/DONE").read_text(encoding="utf-8").strip(), "OK")
+                self.assertFalse(flag.exists())
+                self.assertIn("ALREADY_CLEAN_NO_REBOOT", rd.stdout)
+                _assert_protected(plug, sb)
+            finally:
+                _unlock_tree(sb)
 
     def test_dump_sh_fs0_fallback_cp_and_cat(self):
         for fail_cp in (False, True):
@@ -963,7 +1183,7 @@ exec "{real_helper}" "$@"
             self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
             inst_log1 = (sb / "usb" / "SDATA_INSTALL.log").read_text(encoding="utf-8")
             self.assertTrue(inst_log1.startswith("SD116\n"))
-            self.assertIn("v1.1.6 USB Installer SD116", inst_log1)
+            self.assertIn("v1.1.11 USB Installer SD116", inst_log1)
             self.assertIn("INSTALLED_REBOOTING", inst_log1)
             trace = sb / "usb/SD116.TXT"
             self.assertIn("SD116 START", trace.read_text())
@@ -1208,9 +1428,12 @@ class TestPackagingAndCompliance(unittest.TestCase):
                         self.assertEqual(zf.read("SDATA/install.sh"), inst_mod.INSTALL_SH.encode())
                         self.assertEqual(encdec_sh.transform(zf.read("copie_scr.sh")), inst_mod.INSTALL_COPIE.encode())
                         for item in ("SDATA/README.txt", "SDATA/install.sh"):
-                            self.assertIn(b"v1.1.6", zf.read(item))
+                            self.assertIn(b"v1.1.11", zf.read(item))
                         guide = zf.read("SDATA/README.txt").decode()
+                        self.assertIn("S65 / MSS60", guide)
+                        self.assertIn("v1.1.8-I14T1", guide)
                         self.assertIn("右侧标题保留原车「旅程电脑」", guide)
+                        self.assertIn("简体中文 / English / 繁體中文 / Русский", guide)
                         self.assertIn("Splitscreen content -> Sport Data", guide)
                         self.assertIn("The heading stays Trip computer", guide)
                         self.assertNotIn("The stock title and menu entry both stay", guide)
