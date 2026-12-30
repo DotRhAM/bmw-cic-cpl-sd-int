@@ -56,7 +56,8 @@ enum {
 
     /* 原厂数据请求模型（v7 已彻底移除车速 vehicle.speed） */
     SD_DATA_TANKRANGE    = 531u,
-    SD_DATA_MILEAGE      = 532u
+    SD_DATA_MILEAGE      = 532u,
+    SD_DATA_LANGUAGE     = 533u
 };
 
 /* 车机内部持久存储路径（绝不触碰 CarPlay /mnt/hbdebug/cpl/） */

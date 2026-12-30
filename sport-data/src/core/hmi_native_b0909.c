@@ -431,6 +431,7 @@ typedef struct sdata_native_state {
     enum split_phase    split_phase;
     void               *split_picker_named; /* identity only */
     int                 split_picker_done;
+    int                 split_picker_lang; /* language at first rename of this picker */
     split_rows_t        split_rows;
     int                 split_layout_miss;
     unsigned            split_log_count;
@@ -1558,7 +1559,7 @@ static int fktids_contains(const uint16_t *ids, size_t cnt, uint16_t target)
 }
 
 /* Layouts verified from both CSplitscreenController focus handlers and
- * CVehBoardComputer2Controller::onCurrentUnits on the four built-in builds.
+ * CVehBoardComputer2Controller::onCurrentUnits on the four built-in builds and B1107 Build 11.
  * Never infer the focus offsets solely from the architecture (B1009 differs). */
 typedef struct {
     uintptr_t bc2, sc, model, units;
@@ -1587,7 +1588,11 @@ static const split_layout_t *split_layout(void)
         { SDATA_B1203_B105_ZTV_BC2_CTRL, SDATA_B1203_B105_ZTV_SPLITSCREEN_CTRL,
           0x091f6b0cu, 0x0868b464u, 48u, 112u, 24u, 0x088ff6bcu, 0x088fee98u,
           SDATA_B1203_B105_ZTV_CHMILIST, SDATA_B1203_B105_FN_LIST_SET_TEXT,
-          SDATA_B1203_B105_FN_LIST_FIND_CMD, 120u, 58u, 74u }
+          SDATA_B1203_B105_FN_LIST_FIND_CMD, 120u, 58u, 74u },
+        /* E60 B1107-501-1121A Build 11, Rev 58135. */
+        { 0x09196ec8u, 0x091e1d0cu, 0x091e1cc4u, 0x086813b4u,
+          48u, 112u, 24u, 0x088f4228u, 0x088f3a04u,
+          0x091ba470u, 0x088ed794u, 0x088eeb78u, 120u, 58u, 74u }
     };
     unsigned i;
     for (i = 0; i < sizeof(layouts)/sizeof(layouts[0]); ++i) {
@@ -1956,6 +1961,7 @@ static const char *split_picker_text(int enabled, int lang)
 {
     if (enabled) return "Sport Data";
     if (lang == SDATA_LANG_EN) return "Trip computer";
+    if (lang == SDATA_LANG_RU) return "Компьютер поездки";
     return lang == SDATA_LANG_ZH_TW ? "旅程電腦" : "旅程电脑";
 }
 
@@ -1991,7 +1997,10 @@ static void split_caption_picker(void *list, int enabled, int lang)
     row = ((list_find_cmd_fn)g_nat.fn_list_find_cmd)(list, (int)g_nat.prof.split_cmd_id);
     if (row < 0) return;
     split_trace(enabled ? "RF3: picker name ON begin" : "RF3: picker name OFF begin");
-    list_set_cell_utf8(list, split_picker_text(enabled, lang), row, 1);
+    /* The verified list API has no caption getter. Keep the first language
+     * estimate across Sport Data language changes for this picker only. */
+    if (enabled && !g_nat.split_picker_named) g_nat.split_picker_lang = lang;
+    list_set_cell_utf8(list, split_picker_text(enabled, g_nat.split_picker_lang), row, 1);
     split_trace(enabled ? "RF3: picker name ON done" : "RF3: picker name OFF done");
     g_nat.split_picker_named = enabled ? list : (void *)0;
     g_nat.split_picker_done = enabled;
@@ -2516,7 +2525,7 @@ void sdata_native_set_profile_path(const char *path)
 void sdata_native_set_lang(int lang)
 {
     if (g_nat_mtx_ready) (void)pthread_mutex_lock(g_nat_mtx);
-    g_nat.lang = (lang == SDATA_LANG_EN || lang == SDATA_LANG_ZH_TW) ? lang : SDATA_LANG_ZH;
+    g_nat.lang = (unsigned)lang < SDATA_LANG_COUNT ? lang : SDATA_LANG_ZH;
     if (g_nat_mtx_ready) (void)pthread_mutex_unlock(g_nat_mtx);
 }
 
@@ -2666,7 +2675,7 @@ void sdata_native_try_arm(void)
         g_nat.armed = 1;
         g_nat.status = SDATA_NATIVE_ACTIVE;
         nat_log("native: HMI main-thread 500ms timer armed");
-        nat_log("native: v1.1.6 picker only, stock heading, passive trip rows");
+        nat_log("native: v1.1.11 picker only, stock heading, passive trip rows");
     } else {
         guard_rollback_lock(SD_NATIVE_TRY_LOCK, prev_fails);
         if (!g_nat.arm_fail_logged) {
@@ -2791,7 +2800,7 @@ void sdata_native_set_profile_path(const char *path)
 void sdata_native_set_lang(int lang)
 {
     pthread_mutex_lock(&g_host_nat_mtx);
-    g_host_lang = (lang == SDATA_LANG_EN || lang == SDATA_LANG_ZH_TW) ? lang : SDATA_LANG_ZH;
+    g_host_lang = (unsigned)lang < SDATA_LANG_COUNT ? lang : SDATA_LANG_ZH;
     pthread_mutex_unlock(&g_host_nat_mtx);
 }
 

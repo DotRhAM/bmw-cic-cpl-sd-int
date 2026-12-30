@@ -1,10 +1,17 @@
 # BMW CIC Sport Data — Universal for E & F-Series（E/F 底盘通用）
 
-> **[v1.1.6](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/releases/tag/v1.1.6)** On supported CIC units, enabling the right pane in Sport Data changes the **Trip computer** menu item to **Sport Data**. The pane title stays **Trip computer**. RightFocus Test3 passed an in-car test. The merged v1.1.6 build still needs an in-car check.
+> **[Sport Data v1.1.11 standard installer](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/releases/tag/v1.1.11)** retries late N47 DDE7 identification, reconnects after sustained engine data loss and improves B1003 Build 51 detection. Upgrade standard v1.1.3 through v1.1.10 with `BMW-CIC-SportData-Install.zip`. Do not install over a third-party bundle.
+
+> [!WARNING]
+> **[M3 fault-code demo · v1.1.11-I18T6](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/releases/tag/v1.1.11-I18T6) — only for the specific 2009 E93 M3 (S65 / MSS60) in [#18](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/issues/18).** This experimental package can read and clear engine fault codes. It has only been tested offline. Do not install it on any other car, including other E93 M3s. The standard release remains read-only.
+>
+> **思路分享 · 仅适配 #18 这台 2009 款 E93 M3（S65 / MSS60）的特定配置。** 可读取和清除发动机故障码，仅做过离线模拟。其他车辆（包括同款 M3）请勿安装。
+
+> **Русский язык** · Чтобы переключиться с английского на русский, откройте Sport Data, прокрутите список до восьмой строки (**Language**) и дважды нажмите на контроллер iDrive. Если вместо букв появились квадраты, нажмите ещё два раза на той же строке, чтобы вернуться к английскому языку. Выбор сохранится после перезапуска.
 
 > **Overseas F10 and diesel support** includes automatic local TCP fallback for silent native gateways and separate E-series and F-series diesel profiles. See the compatibility tables below for the X1 20d, 525d, 535d and X5 4.8i.
 
-> **E/F 底盘通用（Universal for BMW E-Series & F-Series CIC）** — Free, source-available (non-commercial, excluding Anthropic / Claude), strictly read-only native live telemetry plugin for BMW CIC head units.
+> **E/F 底盘通用（Universal for BMW E-Series & F-Series CIC）** — The standard release is a free, source-available (non-commercial, excluding Anthropic / Claude), strictly read-only native live telemetry plugin for BMW CIC head units.
 > No external OBD dongle, no phone mirroring, no permanent USB stick required — runs natively inside `HmiMain` and coexists cleanly with `bmw-cic-mmi` CarPlay.
 
 > **Start here:**
@@ -19,7 +26,7 @@
 ## Features
 
 - **100% Native & Persistent**: Installed once via glovebox USB; unplug immediately afterwards and keep your USB port free for CarPlay.
-- **Strictly Read-Only Bus Access**: Hard-enforced diagnostic allowlist (`1A / 21 / 22 / 2C10 / 2C01|03(F2xx/F3xx) / 3E` only). **`0x14` (Clear DTC), coding, flashing, and all write services are permanently rejected** in code and for every `pid_map.ini` entry.
+- **Diagnostic allowlist**. General requests are limited to `1A / 21 / 22 / 2C10 / 2C01|03(F2xx/F3xx) / 3E`. Only a confirmed MSS60 session can set up the temporary `2C F0` block for the three built-in measurements. Custom PID rules cannot configure it. The standard build rejects fault clearing, coding and flashing.
 - **Zero-Brick Universal Firmware Design**:
   - **Main Page (`Vehicle Information -> Sport Data`)**: Works safely across **all CIC firmware versions (C08–C1A)** using exported `libAppFramework.A.so` / `libCoreFramework.A.so` APIs.
   - **Status Bar Clock Slot & Right Splitscreen**: Dynamically resolved via `dlsym` and strictly fingerprint-matched against `hmi_profile.ini` (built-in: **B0909 / CIC.C0D**, **B1009 / K10234C**, and **B1203 Build 72 / Build 105 (CIC.C1A)**). On unknown firmware, these two hooks automatically downgrade safely (**zero crash, zero bootloop**).
@@ -28,8 +35,8 @@
 - **Flicker-Free Status Bar Slot**: Per-instance cloned `CGfxLabel` vtable hook prevents BMW's stock `setTime` from clearing the slot every minute (configurable 6-in-1 selector: Off / Coolant / Oil / RPM / Voltage / Fuel).
 - **Right splitscreen** uses the factory trip pane on supported builds. Turn on **Splitscreen** in Sport Data. If another view is open, push the controller right, select **Splitscreen content → Sport Data** and push left to return. If the menu still says **Trip computer**, select that entry. iDrive controls focus. Turning the setting off restores the **Trip computer** menu label and trip readings.
 - **Background polling** defaults to **On** for the status bar and split pane. Between batches the diagnostic connection closes briefly. With both displays off, leaving Sport Data stops polling in either mode.
-- **Multilingual UI**: Cycle between **简体中文**, **English**, and **繁體中文** directly from the main page (persists to `/mnt/hbdebug/sdata/lang.cfg`).
-- **Automatic MOST connector selection** uses ID `17` on `B0909-500-0920E Build 84`, `124` on `B1003-500-0947B Build 51` and `0` otherwise. Keep all three manifests on the USB. The installer installs one and stops if it detects a conflict or cannot confirm an existing ID 124. See `SDATA_INSTALL.log` for details.
+- **Language** on row 8 of the main page cycles through **简体中文 → English → 繁體中文 → Русский → 简体中文**. Russian requires Cyrillic characters in the CIC font. The E70 owner in #11 confirmed Cyrillic text and live readings in v1.1.8. The revised layout still needs an in-car check.
+- **Automatic MOST connector selection** uses ID `17` on `B0909-500-0920E Build 84`, `124` on `B1003-500-0947B Build 51` and normally `0` elsewhere. Keep all three manifests on the USB. The installer installs one and stops if it detects a conflict or cannot identify the build for an existing ID 17 or 124. See `SDATA_INSTALL.log` for details.
 - **CarPlay and Android Auto** keep their own `CPL` and `AAP` files. Sport Data keeps the status bar and splitscreen visible during CarPlay background audio, records `/dev/shmem/cpl.route` in diagnostics and honors `nobar.off` and `nosplit.off`.
 
 ---
@@ -61,7 +68,7 @@ HmiMain (SH-4 QNX 6.3.2)
 | Firmware | Main Page + Live Bus | Status Bar + Splitscreen | Status |
 |---|---|---|---|
 | **CIC.C0D (`B0909-500-0920E Build 84`)** | Yes | Yes (built-in profile) | **Real-car verified (E92 330i N52 — full features)** |
-| **B1003-500-0947B Build 51** | ID 124 | Main page only | E60 530Li in #10. Existing profiles and the startup guard are preserved. |
+| **B1003-500-0947B Build 51** | ID 124 | Main page only | Accepts padded I09466A files (#10). I10244A (#17) requires a live Build 51 banner and the exact I09471A hbdata version. Existing profiles and the startup guard are preserved. |
 | **B1107 Build 11** | Yes | No built-in profile | Use the main page with #9 and #11. |
 | **CIC.C10 / K10234C (`B1009-500-1023AJ Build 100`, F02 etc.)** | Yes | Yes (built-in B1009 profile) | **F02 N52 main page / right splitscreen / speed / fuel / voltage real-car verified; engine coolant/oil/RPM `v1.1.0` includes GMTP `b[11]=0x01` & F-series UDS fix (Mock-verified, pending real-car re-test)** |
 | **CIC.C1A (`B1203-490-1143A Build 72` / `M11432B`)** | Yes | Yes (built-in B1203 profile, `sub1`/`sub4` MI hooks included) | **Real-car verified: E89 Z4 28i N20 (all 5 telemetry items + right splitscreen working perfectly); E82 1M N54 (main + split verified); E84 X1 N20 / E9x LCI `M11432B` (main verified); `v1.0.4` `sub4` bar fix included** |
@@ -75,7 +82,8 @@ HmiMain (SH-4 QNX 6.3.2)
 | **N52 / N53 / N54 (`MSV80` / `MSD80` / `MSD81`)** | **E92 330i (N52)**, **E82 1M (N54)**, E90/E93, E60, E70 | `e9x_e60_e70_n52_n53_n54_msv80_msd80.ini` | **E92 N52 full verified**; **E82 1M (`M11432B`) main+split verified** |
 | **F-series N52 / N55 / N20 (`MSV90` / `MEVD17.2` / `MEVD17.2.4` / `MSD87`)** | **F02 (N52 / `MSV90`)**, **F18 / F10 (`MEVD17.2` / `MEVD17.2.4`)** | `universal_autoprobe.ini` (built-in auto-detect) | **`v1.1.0` adds GMTP `b[11]=0x01` fix, multi-tester autoprobe, `22 F1 50` ID & `22 40 00` / `2C F3 03` read-only polling (Mock-verified, pending real-car re-test)** |
 | **N55 / N20 / late N46 (`MEVD17.2` / `MEVD17.2.4` / `MEV17N46`)** | **E89 Z4 28i (N20)**, **E84 X1 (N20)**, E82/E9x LCI, F10, F25 | `e8x_e9x_f10_n55_n20_mevd172.ini` | **E89 Z4 28i (N20 / `MEVD17.2.4`) real-car verified (all 5 telemetry items + right splitscreen working perfectly)**; **E84 X1 load & `mtp03` verified**; Bosch vendor auto-detect & DIDs built in |
-| **S65 / S85 (`MSS60` / `MSS65`)** | E9x M3, E60 M5, E63 M6 | `e9x_m3_e60_m5_s65_s85.ini` | Candidate (community verify) |
+| **S65 (MSS60)** | European E92 M3 | Automatic on an exact DME match | The [owner in #14](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/issues/14#issuecomment-8063622361) confirmed the test build’s readings on one car after warm-up. Cold starts remain untested. |
+| **Other S65 / S85 variants** | Other M3 variants, E60 M5, E63 M6 | `e9x_m3_e60_m5_s65_s85.ini` | Legacy candidate only. MSS65 remains unverified. |
 | **N63 / S63 V8 (`MSD85` / `MEVD17.2.8`)** | E70/E71, F01, F10/F12 | `e70_f01_f10_n63_s63_v8.ini` | Candidate (community verify) |
 | **Overseas F10** | 523i MSV90 (#3), 535d (#4) | Automatic | If native routing receives no replies, try local TCP. EU/US in-car confirmation is pending. Gateway access alone does not establish engine readings or native UI support. |
 | **F-series UDS diesel** | Recognized N47/N57 DDE7 variants | Automatic by `22 F1 50` | Standard `22 F4xx` readings where supported. Silent or invalid signals show `--`. No 535d-specific temperature calibration has been confirmed. |
@@ -99,7 +107,8 @@ By default, leaving `pid_map.ini` commented out (as in `universal_autoprobe.ini`
 > - **F-series CIC**: K+DCAN / NCS Expert cannot code F-series `HU_CIC` — use an **ENET cable + BimmerCode / E-Sys** instead.
 
 1. Extract `BMW-CIC-SportData-Install.zip` to the root of a clean FAT32 USB drive. You should see `copie_scr.sh` and `SDATA/` directly at the root. Keep both items from the same package.
-2. *(Optional)* Copy an engine template from `profiles/pid_maps/` to `SDATA/pid_map.ini`, and/or your firmware's profile to `SDATA/hmi_profile.ini`.
+2. Keep the default `SDATA/pid_map.ini` for automatic detection. Optional engine templates are in `profiles/pid_maps/`. For a custom firmware profile, use `SDATA/hmi_profile.ini`.
+   - **E92 M3 (S65)**. Sport Data also detects the matching MSS60 with the original S65/S85 template. Active custom rules take priority. The 0–9,000 rpm range applies only to the display. CIC coding and the engine rev limiter stay unchanged. Avoid running Live Monitor or INPA while Sport Data polls the temporary measurement block.
    - B0909, B1009 and B1203 Builds 72 and 105 are built in. The [reference profiles](profiles/hmi_profiles/) are available with the source.
    - On upgrade, an existing customized `/mnt/hbdebug/sdata/pid_map.ini` is preserved (run the uninstaller first to switch templates), while an explicitly placed `SDATA/hmi_profile.ini` overwrites and updates the installed profile (the previous copy is backed up to `SDATA_EXPORT/`).
 3. With ignition ON and CIC fully booted, insert the USB drive into the **glovebox USB port**.
@@ -108,7 +117,7 @@ By default, leaving `pid_map.ini` commented out (as in `universal_autoprobe.ini`
    - To disable auto-reboot, place an empty file named `noreboot.off` inside `SDATA/` (or `SDATA_UNINSTALL/`).
 5. Navigate to **Vehicle Information → Sport Data**.
 
-To remove completely, extract `BMW-CIC-SportData-Uninstall.zip` to a FAT32 USB root, plug into the glovebox USB port, and wait ~15–20 seconds — CIC **automatically reboots** (skips reboot if already clean to prevent loops, backs up logs/configs to `SDATA_EXPORT/`, and never touches CarPlay or stock BMW files).
+To remove completely (including clearing residual `Core missing: /mnt/hbdebug/sdata` menus), extract the **force-clean** `BMW-CIC-SportData-Uninstall.zip` to a FAT32 USB root, plug into the glovebox USB port, and wait ~15–20 seconds — it clears `555` read-only permissions, prioritizes removing `SDPlugin.manifest` / `SDPlugin.xml`, handles `EBUSY` on an active `SDPlugin.so` (plug once more after reboot if needed to remove any leftover `.so` shell), cleans SportData-only `hmigen` cache files, backs up logs/configs to `SDATA_EXPORT/`, and **automatically reboots** (skips reboot if already clean to prevent loops). CarPlay (`CPL`), Android Auto (`AAP`), and all stock BMW files stay untouched.
 
 ---
 
@@ -160,7 +169,7 @@ Every SH-4 artifact is strictly audited by `tools/verify_sh4_elf.py` (no libgcc 
 
 ## Safety & Disclaimer
 
-- This project is strictly **read-only** toward vehicle ECUs. It does not clear fault codes, modify emissions, flash ECUs, or alter safety systems.
+- The standard build is strictly **read-only** toward vehicle ECUs. It does not clear fault codes, modify emissions, flash ECUs, or alter safety systems.
 - Never flash or modify `HmiMain` directly; `SDPlugin.so` installs into the standard `Plugins/` directory and includes automatic boot-guard rollback.
 - Use at your own risk. Always keep backups and follow local regulations.
 - Inspired by the native `HmiMain` PluginApp architecture pioneered in [wdijahah/bmw-cic-mmi](https://github.com/wdijahah/bmw-cic-mmi).

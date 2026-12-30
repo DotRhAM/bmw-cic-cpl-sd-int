@@ -1,5 +1,53 @@
 # Changelog / 更新日志
 
+## v1.1.11 (2026-12-28) — 发动机读数恢复和安装识别 / Engine data recovery and installation checks
+
+- #13 的 N47 DDE7 在启动时应答较晚会重新识别。仪表仍在线、DDE7 KWP 读数持续超时，或原本正常的 Siemens 224000 三项读数连续三轮失败时，尝试沿原通道重连。两类恢复共用 30 秒间隔，失效读数仍显示空值。
+- #10、#17 修正 B1003 Build 51 版本文件首尾空白和 CRLF 的处理。I10244A 需同时核对主机 Build 51 和完整的 hbdata 版本。保留 ID 124，仅启用主页。H09232A 或已装 ID 17 而主机版本未知时停止安装。
+- 仅用于标准版。#20 的第三方整合版另用专包。沿用原分屏焦点和诊断限制。离线模拟和安装测试通过，仍需车主实测。
+
+- Retry late N47 DDE7 identification (#13). Reopen the current route if KWP reads time out repeatedly while the cluster still responds, or if the previously working Siemens 224000 block fails for all three readings in three consecutive rounds with a responsive cluster. The two paths share a 30-second cooldown. Stale samples still expire.
+- Handle whitespace and CRLF in B1003 Build 51 version files (#10, #17). I10244A needs both a live Build 51 banner and an exact hbdata match. Build 51 keeps ID 124 and the main page only. Stop on an unknown build with H09232A or an installed ID 17.
+- Standard installations only. The third-party integration in #20 requires its own package. Split-screen focus and diagnostic restrictions remain unchanged. Tested offline with simulated responses and installer fixtures. In-car confirmation is pending.
+
+## v1.1.10 (2026-12-25) — 俄语主页排版 / Russian main page
+
+- 针对 [#11 车主](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/issues/11#issuecomment-8064095295)反馈的 8.8 英寸屏幕截字问题，缩短了俄语主页的水温状态、油量与续航两行文字，以及顶栏和分屏缺少配置时的提示。车主已确认 v1.1.8 俄文和读数正常，新排版待实车确认。
+- v1.1.8 和 v1.1.9 可直接覆盖升级，保留语言设置。数据采集、分屏焦点和 B1107 Build 11 默认仅使用主页的行为均不变。
+
+- Shortened the Russian coolant status, fuel and range row, and both missing-profile messages for the top bar and split screen. The [E70 owner in #11](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/issues/11#issuecomment-8064095295) confirmed Cyrillic text and live readings in v1.1.8. The revised layout still needs a check on the 8.8-inch screen.
+- Upgrade directly from v1.1.8 or v1.1.9 and keep your language setting. Data collection and split-screen focus are unchanged. B1107 Build 11 still uses the main page only by default.
+
+## v1.1.9 (2026-12-25) — E92 M3 S65 / MSS60
+
+- 通用版新增 E92 M3 的 MSS60 适配。匹配 [#14 实测车辆](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/issues/14#issuecomment-8063622361)的发动机电脑后，自动读取转速、冷却水温和机油温度。转速显示范围为 0–9000 rpm，原车限转和编码保持不变。
+- 可直接覆盖 v1.1.8 和 v1.1.8-I14T1。默认配置或原样的 S65/S85 候选模板均可自动识别，手动修改并启用的有效规则优先。每次重新连接时核对身份，三项读数分别确认，防止错用上一项响应。
+- 车主已在一台欧规 E92 M3 上验证测试版的暖机读数。冷启动和其他 MSS60 版本待验证。MSS65 不在本次新增适配范围内。请勿同时使用其他软件采集同一临时测量块。
+
+- The standard installer now reads RPM, coolant temperature and engine oil temperature on the E92 M3 with the matching MSS60 identity. The display accepts 0–9,000 rpm. The rev limiter and vehicle coding are unchanged.
+- Update in place from v1.1.8 or v1.1.8-I14T1. Automatic detection works with the default map or the unmodified S65/S85 template. Active custom rules take priority. Each connection reconfirms the engine identity and each reading uses a separate acknowledged measurement.
+- The owner in [#14](https://github.com/wangshihao0726-lang/bmw-cic-sport-data/issues/14#issuecomment-8063622361) confirmed warm-engine readings on one European E92 M3 with the test build. Cold starts and other MSS60 variants are unverified. This update does not add MSS65 support. Avoid running other diagnostic clients that use the same temporary measurement block.
+
+## v1.1.8 (2026-12-25) — 标准版新增俄语 / Russian UI in the standard installer
+
+- 在 Sport Data 主页第 8 行选择 **Русский**。从英文按两次即可切换，选择会以 `ru` 保存到 `lang.cfg`。可直接覆盖旧标准版，保留原有语言设置。安装记录仍在 `SD116.TXT`。
+- 车辆编码、诊断采集和原厂分屏焦点逻辑保持不变。俄语需要 CIC 字库支持西里尔字母，待实车验证。
+
+- To select **Русский** from English, press row 8 twice on the Sport Data main page. Sport Data saves `ru` in `lang.cfg`. Upgrading in place preserves your language setting and continues to log installation status in `SD116.TXT`.
+- Vehicle coding, diagnostics and factory splitscreen focus are unchanged. Russian requires a CIC font with Cyrillic characters. In-car verification is pending.
+
+## v1.1.7 (2026-12-25) — 超强效一键无损卸载包 / Force-Clean Uninstaller
+
+- 升级 `BMW-CIC-SportData-Uninstall.zip` 为**超强效一键无损卸载包**，专治旧版卸载或误删 `/mnt/hbdebug/sdata` 后残留 `Core missing: /mnt/hbdebug/sdata` 菜单的问题。
+- 新增 4 步强效清理：先解除 `555` 只读权限位 → 优先删除 `SDPlugin.manifest` 与 `SDPlugin.xml`（重启后菜单立即消失）→ 对运行中 `HmiMain` 占用 `SDPlugin.so` 报 `EBUSY` 的情况容错不中断（尝试重命名 `.SDPlugin.so.del`，重启后再插一次可清净空壳）→ 清理 `/usr/Hmi/data/rw/hmigen` 下 SportData 缓存。
+- 扫描覆盖 `/mnt/EFS_RO`、`/usr/Hmi`、`/mnt/hbuser` 与 `/mnt/hbdata` 全部插件目录，新增 `mount` 动态解析设备与完整诊断输出；USB 挂载探测扩展至 `/fs/usb0..4` 与 `/mnt/umass*`，并保留 `native_try.lock` / `poll_bg.cfg` 备份、已干净不循环重启防呆及 `noreboot.off` 选项。
+- 严格保护 `CPL`、`AAP`、`A4AApp`、`PIM`、`TerminalUIApp`、`/mnt/hbdebug/cpl` 与所有原厂文件。已通过宿主机 4 场景卸载仿真回归测试（正常 `555` 全清、`Core missing` + `EBUSY`、重启后二插清壳、已干净不重启），核心插件逻辑与 `v1.1.6` 保持一致。
+
+- Upgraded `BMW-CIC-SportData-Uninstall.zip` to the **force-clean uninstaller**, specifically handling residual `Core missing: /mnt/hbdebug/sdata` menus left behind when `/mnt/hbdebug/sdata` was removed while `Plugins/SDP` remained.
+- Added a 4-step safe removal flow: clear read-only `555` permissions, prioritize deleting `SDPlugin.manifest` and `SDPlugin.xml` (clears the menu on reboot), handle `EBUSY` gracefully on an in-use `SDPlugin.so` (attempts renaming to `.SDPlugin.so.del`; plug the USB once more after reboot to clear the leftover shell), and remove SportData-only cache files under `/usr/Hmi/data/rw/hmigen`.
+- Scans all known plugin roots (`/mnt/EFS_RO`, `/usr/Hmi`, `/mnt/hbuser`, `/mnt/hbdata`) with dynamic `mount` device parsing and full diagnostics; expands USB probe paths to `/fs/usb0..4` and `/mnt/umass*`; preserves `native_try.lock` / `poll_bg.cfg` backups, the already-clean no-reboot guard, and `noreboot.off`.
+- Strictly protects `CPL`, `AAP`, `A4AApp`, `PIM`, `TerminalUIApp`, `/mnt/hbdebug/cpl`, and all stock BMW files. Verified across 4 host-side sandbox regression scenarios (`555` full clean, `Core missing` + `EBUSY`, second plug after reboot, and already-clean no-reboot). Core plugin binaries remain functionally identical to `v1.1.6`.
+
 ## v1.1.6 (2026-12-24) — 海外 F10、柴油适配与分屏菜单 / F10 gateways, diesel readings and splitscreen
 
 - 合入 #3 和 #4 的海外 F10 诊断通道回退，减少重复界面刷新。已识别的 F 系柴油电脑使用标准读数，535d 的实际覆盖范围仍待回传确认。

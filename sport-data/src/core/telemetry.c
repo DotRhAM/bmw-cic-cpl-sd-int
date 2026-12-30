@@ -9,6 +9,30 @@
 #include "sdata/statusbar_b0909.h"
 #include <string.h>
 
+/* SP-Daten D_EGS group identification and GS19 variants were checked offline.
+ * Retain the shorter identification form already verified on GS19D 0204/534C. */
+int sdata_egs_supports_atf(const uint8_t *ident, size_t size)
+{
+    if (!ident || size < 14u || ident[0] != 0x5au || ident[1] != 0x80u ||
+        (ident[10] != 0x02u && ident[10] != 0x12u)) return 0;
+    if (ident[10] == 0x12u) return size >= 31u && ident[11] == 0x20u ? 2 : 0;
+    if (ident[11] > 4u) return 0;
+    return size >= 31u ||
+        (ident[11] == 4u && ident[12] == 0x53u && ident[13] == 0x4cu);
+}
+
+int sdata_decode_atf(int profile, const uint8_t *b, size_t n, int *out)
+{
+    if (!b || !out || n < 3u || b[0] != 0x61u || b[1] != 1u) return 0;
+    if (profile == 2) {
+        if (n < 4u || b[2] != 0u || b[3] > 248u) return 0;
+        *out = (int)b[3] - 48;
+    } else if (profile == 1 && b[2] != 255u) {
+        *out = (int)b[2] - 40;
+    } else return 0;
+    return 1;
+}
+
 static int32_t elapsed_ms(uint32_t now_ms, uint32_t then_ms)
 {
     return (int32_t)(now_ms - then_ms);
@@ -215,6 +239,7 @@ int sdata_pid_decode_and_apply(const sdata_pid_rule_t *rule,
         if (rule->offset + 1u >= len) return 0;
         raw = ((uint32_t)rsp[rule->offset + 1u] << 8) | (uint32_t)rsp[rule->offset];
         break;
+    case SDATA_ENC_MSS60_DK:
     case SDATA_ENC_S16_BE:
         if (rule->offset + 1u >= len) return 0;
         raw = ((uint32_t)rsp[rule->offset] << 8) | (uint32_t)rsp[rule->offset + 1u];
@@ -227,7 +252,13 @@ int sdata_pid_decode_and_apply(const sdata_pid_rule_t *rule,
 
     /* 限制 |scale_num| <= 32767，确保最大 u16(65535)/s16(-32768) * scale_num 永不触发 int32 溢出 UB */
     if (rule->scale_num < -32767 || rule->scale_num > 32767) return 0;
-    if (rule->enc == SDATA_ENC_DDE606_BE) {
+    if (rule->enc == SDATA_ENC_MSS60_DK) {
+        /* TMOT / TOEL in tenths of kelvin. Reject sentinels and out-of-range
+         * readings before rounding, including temperatures below zero. */
+        int32_t dc = raw_s - 2732;
+        if (dc < -400 || dc > (rule->channel == SDATA_CH_WT ? 1500 : 1800)) return 0;
+        val = sdata_sdiv32(dc + (dc < 0 ? -5 : 5), 10);
+    } else if (rule->enc == SDATA_ENC_DDE606_BE) {
         if (!decode_dde606_word(rule, raw, &val)) return 0;
     } else {
         int32_t den = (rule->scale_den == 0) ? 1 : rule->scale_den;
@@ -412,6 +443,15 @@ int sdata_is_dde606_m57(const uint8_t *rsp, size_t len)
     return len == 60u && sdata_extract_1a80_vendor(rsp, len) == SDATA_DME_VENDOR_BOSCH &&
            rsp[4] == 0x07u && rsp[5] == 0x81u && rsp[6] == 0x11u && rsp[7] == 0x51u &&
            rsp[33] == 0x04u && rsp[34] == 0x71u && rsp[35] == 0x84u && rsp[36] == 0x90u;
+}
+
+/* E92 M3 (#14). Require the observed ECU part, DIAG and VAR together.
+ * Supplier 56 alone is insufficient and does not authorize MSS65. */
+int sdata_is_mss60_s65(const uint8_t *rsp, size_t len)
+{
+    return len == 31u && sdata_extract_1a80_vendor(rsp, len) == 0x56u &&
+           rsp[4] == 0x07u && rsp[5] == 0x85u && rsp[6] == 0x43u && rsp[7] == 0x17u &&
+           rsp[10] == 0u && rsp[11] == 0u && rsp[12] == 0x4au && rsp[13] == 0x5au;
 }
 
 /* #11 D_MOTOR 7Q diagnostic index 0020, restricted to the
@@ -660,6 +700,19 @@ static void add_voltage_and_fuel(sdata_pid_map_t *map, int include_dme)
     add_u21_rule(map, SDATA_CH_FUEL, SDATA_ECU_KOMBI, 0x0au,      8u, SDATA_ENC_U16_BE,10u,  0u, 10, 128,   0,   0, 1000);
     add_u22_rule(map, SDATA_CH_FUEL, SDATA_ECU_KOMBI, 0xd1u, 0x0du,3u, SDATA_ENC_U16_BE,5u,  6u,  1,  10,   0,   0, 1000);
     add_u22_rule(map, SDATA_CH_FUEL, SDATA_ECU_KOMBI, 0x20u, 0x10u,3u, SDATA_ENC_U16_BE,5u,  6u,  1,   1,   0,   0, 1000);
+}
+
+/* MSS60 STATUS_MESSWERTBLOCK_LESEN. Each 21 F0 follows its own
+ * acknowledged one-word definition. The limit applies to display only. */
+void sdata_pid_map_load_mss60_s65(sdata_pid_map_t *map)
+{
+    if (!map) return;
+    memset(map, 0, sizeof(*map));
+    sdata_str_copy(map->source_note, sizeof(map->source_note), "S65_MSS60_KWP_F0");
+    add_u21_rule(map, SDATA_CH_RPM, SDATA_ECU_DME, 0xf0u, 2u, SDATA_ENC_S16_BE, 4u, 4u, 1, 1, 0, 0, 9000);
+    add_u21_rule(map, SDATA_CH_WT, SDATA_ECU_DME, 0xf0u, 2u, SDATA_ENC_MSS60_DK, 4u, 4u, 1, 10, 0, -40, 150);
+    add_u21_rule(map, SDATA_CH_OIL, SDATA_ECU_DME, 0xf0u, 2u, SDATA_ENC_MSS60_DK, 4u, 4u, 1, 10, 0, -40, 180);
+    add_voltage_and_fuel(map, 0);
 }
 
 void sdata_pid_map_load_n62_tue2(sdata_pid_map_t *map)
@@ -1053,6 +1106,15 @@ const char *sdata_thermal_label(int state, int lang)
         default:                return "";
         }
     }
+    if (lang == SDATA_LANG_RU) {
+        switch (state) {
+        case SDATA_THERM_COLD:  return "Холодный";
+        case SDATA_THERM_WARM:  return "Прогрев";
+        case SDATA_THERM_READY: return "Готов";
+        case SDATA_THERM_HOT:   return "Перегрев!";
+        default:                return "";
+        }
+    }
     if (lang == SDATA_LANG_ZH_TW) {
         switch (state) {
         case SDATA_THERM_COLD:  return "\xe5\x86\xb7\xe8\xbb\x8a";         /* 冷車 */
@@ -1079,6 +1141,10 @@ void sdata_format_split_title_lang(const sdata_telemetry_t *t,
     const char *base;
     if (!out || cap == 0u) return;
     out[0] = '\0';
+    if (lang == SDATA_LANG_RU || lang == SDATA_LANG_EN_ATF) {
+        sdata_str_copy(out, cap, "Sport Data");
+        return;
+    }
     if (lang == SDATA_LANG_EN) {
         base = "Sport Data";
     } else if (lang == SDATA_LANG_ZH_TW) {
@@ -1104,23 +1170,27 @@ void sdata_format_main_lines_lang(const sdata_telemetry_t *t,
     unsigned i;
     int is_en = (lang == SDATA_LANG_EN) ? 1 : 0;
     int is_tw = (lang == SDATA_LANG_ZH_TW) ? 1 : 0;
+    int is_ru = (lang == SDATA_LANG_RU);
     int no_prof = (native_status == SDATA_NATIVE_NO_PROFILE) ? 1 : 0;
     int therm;
     if (!t || !lines) return;
     for (i = 0u; i < 8u; ++i) lines[i][0] = '\0';
     therm = sdata_thermal_state(t);
 
+    /* CIC uses a proportional font. On the 8.8-inch split layout, padding
+     * Russian rows to a fixed character column clips the trailing values. */
     /* 行 0: WT (+ 热车状态徽标) */
     sdata_str_append(lines[0], 96u, is_en ? "Coolant Temp  "
+                                  : is_ru ? "Темп. ОЖ  "
                                   : is_tw ? "\xe5\x86\xb7\xe5\x8d\xbb\xe6\xb0\xb4\xe6\xba\xab      "
                                           : "\xe5\x86\xb7\xe5\x8d\xb4\xe6\xb0\xb4\xe6\xb8\xa9      ");
     if (t->ch[SDATA_CH_WT].valid) {
         sdata_append_i32(lines[0], 96u, t->ch[SDATA_CH_WT].value);
         sdata_str_append(lines[0], 96u, " \xc2\xb0" "C");
         if (therm != SDATA_THERM_NONE) {
-            sdata_str_append(lines[0], 96u, "  [");
+            sdata_str_append(lines[0], 96u, is_ru ? " " : "  [");
             sdata_str_append(lines[0], 96u, sdata_thermal_label(therm, lang));
-            sdata_str_append(lines[0], 96u, "]");
+            if (!is_ru) sdata_str_append(lines[0], 96u, "]");
         }
     } else {
         sdata_str_append(lines[0], 96u, "--");
@@ -1128,6 +1198,7 @@ void sdata_format_main_lines_lang(const sdata_telemetry_t *t,
 
     /* 行 1: OIL */
     sdata_str_append(lines[1], 96u, is_en ? "Oil Temp      "
+                                  : is_ru ? "Темп. масла      "
                                   : is_tw ? "\xe6\xa9\x9f\xe6\xb2\xb9\xe6\xba\xab\xe5\xba\xa6      "
                                           : "\xe6\x9c\xba\xe6\xb2\xb9\xe6\xb8\xa9\xe5\xba\xa6      ");
     if (t->ch[SDATA_CH_OIL].valid) {
@@ -1139,49 +1210,57 @@ void sdata_format_main_lines_lang(const sdata_telemetry_t *t,
 
     /* 行 2: RPM */
     sdata_str_append(lines[2], 96u, is_en ? "Engine RPM    "
+                                  : is_ru ? "Обороты          "
                                   : is_tw ? "\xe5\xbc\x95\xe6\x93\x8e\xe8\xbd\x89\xe9\x80\x9f      "
                                           : "\xe5\xbc\x95\xe6\x93\x8e\xe8\xbd\xac\xe9\x80\x9f      ");
     if (t->ch[SDATA_CH_RPM].valid) {
         sdata_append_i32(lines[2], 96u, t->ch[SDATA_CH_RPM].value);
-        sdata_str_append(lines[2], 96u, " rpm");
+        sdata_str_append(lines[2], 96u, is_ru ? " об/мин" : " rpm");
     } else {
         sdata_str_append(lines[2], 96u, "--");
     }
 
     /* 行 3: VOLT (+ 实时车速，若车速无效则保持原样) */
     sdata_str_append(lines[3], 96u, is_en ? "Battery Volt  "
+                                  : is_ru ? "Напряжение       "
                                   : is_tw ? "\xe9\x9b\xbb\xe7\x93\xb6\xe9\x9b\xbb\xe5\xa3\x93      "
                                           : "\xe7\x94\xb5\xe7\x93\xb6\xe7\x94\xb5\xe5\x8e\x8b      ");
     if (t->ch[SDATA_CH_VOLT].valid) {
         sdata_append_fixed(lines[3], 96u, t->ch[SDATA_CH_VOLT].value, 1u);
-        sdata_str_append(lines[3], 96u, " V");
+        sdata_str_append(lines[3], 96u, is_ru ? " В" : " V");
     } else {
         sdata_str_append(lines[3], 96u, "--");
     }
     if (t->ch[SDATA_CH_SPD].valid) {
         sdata_str_append(lines[3], 96u, "  |  ");
         sdata_append_i32(lines[3], 96u, t->ch[SDATA_CH_SPD].value);
-        sdata_str_append(lines[3], 96u, " km/h");
+        sdata_str_append(lines[3], 96u, is_ru ? " км/ч" : " km/h");
     }
 
     /* 行 4: FUEL */
     sdata_str_append(lines[4], 96u, is_en ? "Fuel Level    "
+                                  : is_ru ? "Топливо   "
                                   : is_tw ? "\xe5\x89\xa9\xe9\xa4\x98\xe6\xb2\xb9\xe9\x87\x8f      "
                                           : "\xe5\x89\xa9\xe4\xbd\x99\xe6\xb2\xb9\xe9\x87\x8f      ");
     if (t->ch[SDATA_CH_FUEL].valid) {
         sdata_append_fixed(lines[4], 96u, t->ch[SDATA_CH_FUEL].value, 1u);
-        sdata_str_append(lines[4], 96u, " L");
+        sdata_str_append(lines[4], 96u, is_ru ? " л" : " L");
     } else {
         sdata_str_append(lines[4], 96u, "--");
     }
     if (t->tank_range_valid && t->tank_range_km > 0) {
-        sdata_str_append(lines[4], 96u, "  (");
+        sdata_str_append(lines[4], 96u, is_ru ? " (" : "  (");
         sdata_append_i32(lines[4], 96u, t->tank_range_km);
-        sdata_str_append(lines[4], 96u, " km)");
+        sdata_str_append(lines[4], 96u, is_ru ? " км)" : " km)");
     }
 
     /* 行 5: 顶栏显示 */
-    if (is_en) {
+    if (is_ru) {
+        const char *mode = bar_mode == SDATA_BAR_FUEL ? "Топливо" : sdata_bar_mode_label(bar_mode, lang);
+        sdata_str_append(lines[5], 96u, "Верх. строка  ");
+        sdata_str_append(lines[5], 96u, no_prof ? "Нет проф." : mode);
+        sdata_str_append(lines[5], 96u, " >");
+    } else if (is_en) {
         sdata_str_append(lines[5], 96u, "Top Bar       ");
         if (no_prof) {
             sdata_str_append(lines[5], 96u, "Needs Profile >");
@@ -1208,7 +1287,10 @@ void sdata_format_main_lines_lang(const sdata_telemetry_t *t,
     }
 
     /* 行 6: 右侧分屏 */
-    if (is_en) {
+    if (is_ru) {
+        sdata_str_append(lines[6], 96u, "Раздел. экран  ");
+        sdata_str_append(lines[6], 96u, no_prof ? "Нет проф." : split_enabled ? "Вкл." : "Выкл.");
+    } else if (is_en) {
         sdata_str_append(lines[6], 96u, "Splitscreen   ");
         if (no_prof) {
             sdata_str_append(lines[6], 96u, "Needs Profile");
@@ -1238,7 +1320,9 @@ void sdata_format_main_lines_lang(const sdata_telemetry_t *t,
     }
 
     /* 行 7: 语言切换 */
-    if (is_en) {
+    if (is_ru) {
+        sdata_str_copy(lines[7], 96u, "Язык             Русский >");
+    } else if (is_en) {
         sdata_str_copy(lines[7], 96u, "Language      English >");
     } else if (is_tw) {
         sdata_str_copy(lines[7], 96u, "\xe4\xbb\x8b\xe9\x9d\xa2\xe8\xaa\x9e\xe8\xa8\x80      \xe7\xb9\x81\xe9\xab\x94\xe4\xb8\xad\xe6\x96\x87 >");
@@ -1280,7 +1364,9 @@ void sdata_format_top_menu_lang(int bar_mode,
         sdata_str_append(opts[i], 64u, sdata_bar_mode_label(i, lang));
     }
     hint[0] = '\0';
-    if (is_en) {
+    if (lang == SDATA_LANG_RU) {
+        sdata_str_copy(hint, 96u, "Выберите параметр рядом с часами и нажмите BACK");
+    } else if (is_en) {
         sdata_str_copy(hint, 96u, "Show 1 item next to clock; press Back after selecting");
     } else if (is_tw) {
         sdata_str_copy(hint, 96u,
@@ -1306,39 +1392,66 @@ void sdata_format_split_rows_lang(const sdata_telemetry_t *t,
     unsigned i;
     int is_en = (lang == SDATA_LANG_EN) ? 1 : 0;
     int is_tw = (lang == SDATA_LANG_ZH_TW) ? 1 : 0;
+    int is_ru = (lang == SDATA_LANG_RU);
     if (!t || !col1 || !col2) return;
     for (i = 0u; i < 5u; ++i) {
         col1[i][0] = '\0';
         col2[i][0] = '\0';
     }
 
+    if (lang == SDATA_LANG_RU || lang == SDATA_LANG_EN_ATF) {
+        static const unsigned channels[5] = {
+            SDATA_CH_WT, SDATA_CH_OIL, SDATA_CH_ATF, SDATA_CH_VOLT, SDATA_CH_FUEL
+        };
+        static const char *const labels_ru[5] = {
+            "°C ОЖ", "°C Масло", "°C АКПП", "В АКБ", "л топл."
+        };
+        static const char *const labels_en[5] = {
+            "°C Coolant", "°C Oil", "°C ATF", "V Battery", "L Fuel"
+        };
+        const char *const *labels = lang == SDATA_LANG_RU ? labels_ru : labels_en;
+        for (i = 0u; i < 5u; ++i) {
+            const sdata_channel_val_t *v = &t->ch[channels[i]];
+            sdata_str_copy(col2[i], 16u, labels[i]);
+            if (!v->valid) sdata_str_copy(col1[i], 32u, "--");
+            else if (i < 3u) sdata_append_i32(col1[i], 32u, v->value);
+            else sdata_append_fixed(col1[i], 32u, v->value, 1u);
+        }
+        return;
+    }
+
     if (t->ch[SDATA_CH_WT].valid) sdata_append_i32(col1[0], 32u, t->ch[SDATA_CH_WT].value);
     else sdata_str_copy(col1[0], 32u, "--");
     sdata_str_copy(col2[0], 16u, is_en ? "\xc2\xb0" "C WT"
+                               : is_ru ? "°C ОЖ"
                                : is_tw ? "\xc2\xb0" "C \xe6\xb0\xb4\xe6\xba\xab"
                                        : "\xc2\xb0" "C \xe6\xb0\xb4\xe6\xb8\xa9");
 
     if (t->ch[SDATA_CH_OIL].valid) sdata_append_i32(col1[1], 32u, t->ch[SDATA_CH_OIL].value);
     else sdata_str_copy(col1[1], 32u, "--");
     sdata_str_copy(col2[1], 16u, is_en ? "\xc2\xb0" "C OIL"
+                               : is_ru ? "°C масло"
                                : is_tw ? "\xc2\xb0" "C \xe6\xa9\x9f\xe6\xb2\xb9"
                                        : "\xc2\xb0" "C \xe6\x9c\xba\xe6\xb2\xb9");
 
     if (t->ch[SDATA_CH_RPM].valid) sdata_append_i32(col1[2], 32u, t->ch[SDATA_CH_RPM].value);
     else sdata_str_copy(col1[2], 32u, "--");
     sdata_str_copy(col2[2], 16u, is_en ? "rpm"
+                               : is_ru ? "об/мин"
                                : is_tw ? "rpm \xe8\xbd\x89\xe9\x80\x9f"
                                        : "rpm \xe8\xbd\xac\xe9\x80\x9f");
 
     if (t->ch[SDATA_CH_VOLT].valid) sdata_append_fixed(col1[3], 32u, t->ch[SDATA_CH_VOLT].value, 1u);
     else sdata_str_copy(col1[3], 32u, "--");
     sdata_str_copy(col2[3], 16u, is_en ? "V BAT"
+                               : is_ru ? "В АКБ"
                                : is_tw ? "V \xe9\x9b\xbb\xe5\xa3\x93"
                                        : "V \xe7\x94\xb5\xe5\x8e\x8b");
 
     if (t->ch[SDATA_CH_FUEL].valid) sdata_append_fixed(col1[4], 32u, t->ch[SDATA_CH_FUEL].value, 1u);
     else sdata_str_copy(col1[4], 32u, "--");
     sdata_str_copy(col2[4], 16u, is_en ? "L FUEL"
+                               : is_ru ? "л топл."
                                : is_tw ? "L \xe6\xb2\xb9\xe9\x87\x8f"
                                        : "L \xe6\xb2\xb9\xe9\x87\x8f");
 }

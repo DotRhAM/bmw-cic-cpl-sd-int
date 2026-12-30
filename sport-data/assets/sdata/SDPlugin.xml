@@ -34,6 +34,7 @@
       <raDataModel id="1565" />
       <raDataModel id="1566" />
       <raDataRequestModel id="531" modelType="vehicle.tankrange" />
+      <raDataRequestModel id="533" modelType="mmi.language" />
     </models>
     <hmiStates>
       <hmiState id="1050" text="Sport Data">
